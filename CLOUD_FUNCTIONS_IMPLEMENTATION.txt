@@ -1,0 +1,595 @@
+# ☁️ Guide Cloud Functions - LeGrandProf
+
+Guide complet pour implémenter toutes les Cloud Functions nécessaires.
+
+---
+
+## 📋 Table des Matières
+
+1. [Installation & Configuration](#installation)
+2. [Structure du Projet](#structure)
+3. [Functions Principales](#functions-principales)
+4. [Triggers Firestore](#triggers)
+5. [Scheduled Functions](#scheduled)
+6. [Déploiement](#déploiement)
+
+---
+
+## 🚀 Installation & Configuration
+
+### Étape 1: Initialiser Firebase Functions
+
+```bash
+cd your-project
+firebase init functions
+
+# Choisir TypeScript
+# Installer dépendances
+```
+
+### Étape 2: Installer les Dépendances
+
+```bash
+cd functions
+npm install --save firebase-admin firebase-functions
+npm install --save axios uuid
+npm install --save-dev @types/node typescript
+```
+
+### Étape 3: Configuration des Variables
+
+```bash
+# Configurer les secrets
+firebase functions:config:set \
+  orange.client_id="your_id" \
+  orange.client_secret="your_secret" \
+  orange.merchant_key="your_key" \
+  mtn.api_user="your_user" \
+  mtn.api_key="your_key" \
+  mtn.subscription_key="your_subscription"
+
+# Voir la configuration
+firebase functions:config:get
+```
+
+---
+
+## 📁 Structure du Projet
+
+```
+functions/
+├── src/
+│   ├── index.ts              # Point d'entrée
+│   ├── triggers/
+│   │   ├── demandes.ts       # Triggers demandes_cours
+│   │   ├── missions.ts       # Triggers missions
+│   │   └── cours.ts          # Triggers cours
+│   ├── scheduled/
+│   │   ├── autoValidation.ts # Auto-validation séances
+│   │   └── reports.ts        # Rapports mensuels
+│   ├── api/
+│   │   ├── orangeMoney.ts    # API Orange Money
+│   │   └── mtnMomo.ts        # API MTN MoMo
+│   └── utils/
+│       ├── notifications.ts  # Helper notifications
+│       └── matching.ts       # Matching profs
+├── package.json
+└── tsconfig.json
+```
+
+---
+
+## 🔥 Functions Principales
+
+### 1. `index.ts` - Point d'entrée
+
+```typescript
+import * as admin from 'firebase-admin';
+
+// Initialiser Firebase Admin
+admin.initializeApp();
+
+// Exporter toutes les fonctions
+export * from './triggers/demandes';
+export * from './triggers/missions';
+export * from './triggers/cours';
+export * from './scheduled/autoValidation';
+export * from './scheduled/reports';
+export * from './api/orangeMoney';
+export * from './api/mtnMomo';
+```
+
+---
+
+### 2. `triggers/demandes.ts` - Gestion des demandes
+
+```typescript
+import * as functions from 'firebase-functions';
+import * as admin from 'firebase-admin';
+import { sendNotificationToMatchingProfs } from '../utils/matching';
+
+/**
+ * Trigger: Nouvelle demande de cours créée
+ * Action: Notifier les professeurs correspondants
+ */
+export const onDemandeCreated = functions.firestore
+  .document('demandes_cours/{demandeId}')
+  .onCreate(async (snapshot, context) => {
+    const demande = snapshot.data();
+    const demandeId = context.params.demandeId;
+
+    console.log('Nouvelle demande créée:', demandeId);
+
+    try {
+      // Construire les tags de recherche
+      const tags: string[] = [];
+      
+      if (demande.sujets && Array.isArray(demande.sujets)) {
+        demande.sujets.forEach((sujet: any) => {
+          const tag = `${sujet.matiereId}-${sujet.classeId}`;
+          tags.push(tag);
+        });
+      }
+
+      // Chercher les professeurs correspondants
+      const profsSnapshot = await admin.firestore()
+        .collection('users')
+        .where('role', '==', 'professeur')
+        .where('profInfo.tagsRecherche', 'array-contains-any', tags)
+        .get();
+
+      console.log(`${profsSnapshot.size} professeurs trouvés`);
+
+      // Envoyer les notifications
+      const notificationPromises = profsSnapshot.docs.map(async (profDoc) => {
+        const prof = profDoc.data();
+        const fcmToken = prof.fcmToken;
+
+        if (fcmToken) {
+          const message = {
+            notification: {
+              title: '🎓 Nouvelle mission disponible',
+              body: `${demande.sujets[0]?.matiereId} - ${demande.eleveSnapshot?.classe}`,
+            },
+            data: {
+              type: 'nouvelle_demande',
+              demandeId: demandeId,
+              matiereId: demande.sujets[0]?.matiereId || '',
+            },
+            token: fcmToken,
+          };
+
+          return admin.messaging().send(message);
+        }
+        return null;
+      });
+
+      await Promise.all(notificationPromises);
+
+      // Enregistrer dans les notifications
+      const notificationsPromises = profsSnapshot.docs.map((profDoc) => {
+        return admin.firestore().collection('notifications').add({
+          userId: profDoc.id,
+          type: 'nouvelle_demande',
+          title: 'Nouvelle mission disponible',
+          body: `${demande.sujets[0]?.matiereId} - ${demande.eleveSnapshot?.classe}`,
+          data: { demandeId: demandeId },
+          isRead: false,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+
+      await Promise.all(notificationsPromises);
+
+      console.log('Notifications envoyées avec succès');
+
+    } catch (error) {
+      console.error('Erreur lors de l\'envoi des notifications:', error);
+    }
+  });
+
+/**
+ * Trigger: Professeur manifeste son intérêt
+ * Action: Notifier le conseiller pédagogique
+ */
+export const onProfInterested = functions.firestore
+  .document('demandes_cours/{demandeId}')
+  .onUpdate(async (change, context) => {
+    const before = change.before.data();
+    const after = change.after.data();
+
+    // Vérifier si un nouveau prof s'est ajouté
+    const beforeInteresses = before.interessés || [];
+    const afterInteresses = after.interessés || [];
+
+    if (afterInteresses.length > beforeInteresses.length) {
+      // Un nouveau prof est intéressé
+      const newProfId = afterInteresses.find((id: string) => !beforeInteresses.includes(id));
+
+      if (newProfId) {
+        // Notifier le conseiller
+        const conseillersSnapshot = await admin.firestore()
+          .collection('users')
+          .where('role', '==', 'conseiller')
+          .get();
+
+        const notificationPromises = conseillersSnapshot.docs.map((conseillerDoc) => {
+          const fcmToken = conseillerDoc.data().fcmToken;
+
+          if (fcmToken) {
+            return admin.messaging().send({
+              notification: {
+                title: 'Nouveau professeur intéressé',
+                body: `Un professeur a manifesté son intérêt pour la demande`,
+              },
+              data: {
+                type: 'prof_interested',
+                demandeId: context.params.demandeId,
+              },
+              token: fcmToken,
+            });
+          }
+          return null;
+        });
+
+        await Promise.all(notificationPromises);
+      }
+    }
+  });
+```
+
+---
+
+### 3. `triggers/cours.ts` - Gestion des séances
+
+```typescript
+import * as functions from 'firebase-functions';
+import * as admin from 'firebase-admin';
+
+/**
+ * Trigger: Nouvelle séance déclarée par le prof
+ * Action: Notifier la famille
+ */
+export const onCoursCreated = functions.firestore
+  .document('missions/{missionId}/cours/{coursId}')
+  .onCreate(async (snapshot, context) => {
+    const cours = snapshot.data();
+    const missionId = context.params.missionId;
+
+    console.log('Nouvelle séance déclarée:', context.params.coursId);
+
+    try {
+      // Récupérer la mission
+      const missionDoc = await admin.firestore()
+        .collection('missions')
+        .doc(missionId)
+        .get();
+
+      if (!missionDoc.exists) {
+        console.error('Mission introuvable');
+        return;
+      }
+
+      const mission = missionDoc.data()!;
+      const familleId = mission.familleId;
+
+      // Récupérer le token FCM de la famille
+      const familleDoc = await admin.firestore()
+        .collection('users')
+        .doc(familleId)
+        .get();
+
+      const fcmToken = familleDoc.data()?.fcmToken;
+
+      if (fcmToken) {
+        await admin.messaging().send({
+          notification: {
+            title: '📝 Nouveau rapport de cours',
+            body: `Le professeur a déclaré une séance. Validez-la dans l'app.`,
+          },
+          data: {
+            type: 'seance_declaree',
+            missionId: missionId,
+            coursId: context.params.coursId,
+          },
+          token: fcmToken,
+        });
+      }
+
+      // Créer une notification
+      await admin.firestore().collection('notifications').add({
+        userId: familleId,
+        type: 'seance_declaree',
+        title: 'Nouveau rapport de cours',
+        body: 'Validez la séance déclarée par le professeur',
+        data: {
+          missionId: missionId,
+          coursId: context.params.coursId,
+        },
+        isRead: false,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+    } catch (error) {
+      console.error('Erreur notification séance:', error);
+    }
+  });
+
+/**
+ * Trigger: Séance validée par le parent
+ * Action: Mettre à jour les heures validées
+ */
+export const onCoursValidated = functions.firestore
+  .document('missions/{missionId}/cours/{coursId}')
+  .onUpdate(async (change, context) => {
+    const before = change.before.data();
+    const after = change.after.data();
+    const missionId = context.params.missionId;
+
+    // Vérifier si la séance vient d'être validée
+    if (!before.valideParParent && after.valideParParent) {
+      console.log('Séance validée:', context.params.coursId);
+
+      try {
+        // Mettre à jour les heures validées dans la mission
+        const missionRef = admin.firestore().collection('missions').doc(missionId);
+
+        await admin.firestore().runTransaction(async (transaction) => {
+          const missionDoc = await transaction.get(missionRef);
+
+          if (missionDoc.exists) {
+            const currentHeures = missionDoc.data()?.totalHeuresValidated || 0;
+            const duree = after.duree || 0;
+
+            transaction.update(missionRef, {
+              totalHeuresValidated: currentHeures + duree,
+              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+          }
+        });
+
+        // Notifier le professeur
+        const missionDoc = await missionRef.get();
+        const profId = missionDoc.data()?.profId;
+
+        if (profId) {
+          const profDoc = await admin.firestore().collection('users').doc(profId).get();
+          const fcmToken = profDoc.data()?.fcmToken;
+
+          if (fcmToken) {
+            await admin.messaging().send({
+              notification: {
+                title: '✅ Séance validée',
+                body: 'La famille a validé votre rapport de cours',
+              },
+              data: {
+                type: 'seance_validee',
+                missionId: missionId,
+              },
+              token: fcmToken,
+            });
+          }
+        }
+
+      } catch (error) {
+        console.error('Erreur mise à jour heures:', error);
+      }
+    }
+  });
+```
+
+---
+
+### 4. `scheduled/autoValidation.ts` - Auto-validation
+
+```typescript
+import * as functions from 'firebase-functions';
+import * as admin from 'firebase-admin';
+
+/**
+ * Cron Job: Valider automatiquement les séances après 7 jours
+ * S'exécute tous les jours à 2h du matin
+ */
+export const autoValidateSeances = functions.pubsub
+  .schedule('0 2 * * *')
+  .timeZone('Africa/Douala')
+  .onRun(async (context) => {
+    console.log('Début auto-validation des séances');
+
+    try {
+      const sevenDaysAgo = new Date();
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+
+      // Récupérer toutes les missions actives
+      const missionsSnapshot = await admin.firestore()
+        .collection('missions')
+        .where('statut', '==', 'active')
+        .get();
+
+      let totalValidated = 0;
+
+      for (const missionDoc of missionsSnapshot.docs) {
+        const missionId = missionDoc.id;
+
+        // Récupérer les cours non validés et datant de plus de 7 jours
+        const coursSnapshot = await admin.firestore()
+          .collection('missions')
+          .doc(missionId)
+          .collection('cours')
+          .where('valideParParent', '==', false)
+          .where('dateCours', '<=', admin.firestore.Timestamp.fromDate(sevenDaysAgo))
+          .get();
+
+        console.log(`Mission ${missionId}: ${coursSnapshot.size} séances à valider`);
+
+        // Valider chaque séance
+        const batch = admin.firestore().batch();
+
+        coursSnapshot.docs.forEach((coursDoc) => {
+          batch.update(coursDoc.ref, {
+            valideParParent: true,
+            valideAutoAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+          totalValidated++;
+        });
+
+        await batch.commit();
+
+        // Mettre à jour les heures validées de la mission
+        if (coursSnapshot.size > 0) {
+          const totalHeures = coursSnapshot.docs.reduce((sum, doc) => {
+            return sum + (doc.data().duree || 0);
+          }, 0);
+
+          await missionDoc.ref.update({
+            totalHeuresValidated: admin.firestore.FieldValue.increment(totalHeures),
+          });
+        }
+      }
+
+      console.log(`Auto-validation terminée: ${totalValidated} séances validées`);
+
+    } catch (error) {
+      console.error('Erreur auto-validation:', error);
+    }
+  });
+```
+
+---
+
+### 5. `scheduled/reports.ts` - Rapports mensuels
+
+```typescript
+import * as functions from 'firebase-functions';
+import * as admin from 'firebase-admin';
+
+/**
+ * Cron Job: Générer les rapports mensuels
+ * S'exécute le 1er de chaque mois à 3h du matin
+ */
+export const generateMonthlyReports = functions.pubsub
+  .schedule('0 3 1 * *')
+  .timeZone('Africa/Douala')
+  .onRun(async (context) => {
+    console.log('Génération des rapports mensuels');
+
+    try {
+      const now = new Date();
+      const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+      // Statistiques paiements
+      const paiementsSnapshot = await admin.firestore()
+        .collection('paiements')
+        .where('date', '>=', admin.firestore.Timestamp.fromDate(lastMonth))
+        .where('date', '<', admin.firestore.Timestamp.fromDate(thisMonth))
+        .where('statut', '==', 'success')
+        .get();
+
+      const totalPaiements = paiementsSnapshot.docs.reduce((sum, doc) => {
+        return sum + (doc.data().montant || 0);
+      }, 0);
+
+      // Statistiques missions
+      const missionsSnapshot = await admin.firestore()
+        .collection('missions')
+        .where('createdAt', '>=', admin.firestore.Timestamp.fromDate(lastMonth))
+        .where('createdAt', '<', admin.firestore.Timestamp.fromDate(thisMonth))
+        .get();
+
+      // Statistiques heures
+      let totalHeures = 0;
+      for (const missionDoc of missionsSnapshot.docs) {
+        const mission = missionDoc.data();
+        totalHeures += mission.totalHeuresValidated || 0;
+      }
+
+      // Enregistrer le rapport
+      await admin.firestore().collection('reports').add({
+        type: 'monthly',
+        period: {
+          start: admin.firestore.Timestamp.fromDate(lastMonth),
+          end: admin.firestore.Timestamp.fromDate(thisMonth),
+        },
+        stats: {
+          totalPaiements: totalPaiements,
+          nbPaiements: paiementsSnapshot.size,
+          nbMissions: missionsSnapshot.size,
+          totalHeures: totalHeures,
+        },
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      console.log('Rapport mensuel généré avec succès');
+
+    } catch (error) {
+      console.error('Erreur génération rapport:', error);
+    }
+  });
+```
+
+---
+
+## 🚀 Déploiement
+
+### Déployer toutes les fonctions
+
+```bash
+firebase deploy --only functions
+```
+
+### Déployer une fonction spécifique
+
+```bash
+firebase deploy --only functions:onDemandeCreated
+```
+
+### Voir les logs
+
+```bash
+firebase functions:log
+```
+
+### Tester localement
+
+```bash
+npm run serve
+```
+
+---
+
+## 📊 Monitoring
+
+### Dans la Console Firebase
+
+1. Aller dans **Functions**
+2. Voir les métriques :
+   - Invocations
+   - Temps d'exécution
+   - Erreurs
+
+### Logs Stackdriver
+
+```bash
+gcloud logging read "resource.type=cloud_function" --limit 50
+```
+
+---
+
+## ✅ Checklist de Production
+
+- [ ] Tester toutes les fonctions en local
+- [ ] Configurer les secrets correctement
+- [ ] Ajouter gestion d'erreurs robuste
+- [ ] Implémenter retry logic
+- [ ] Optimiser les requêtes Firestore
+- [ ] Ajouter logs détaillés
+- [ ] Configurer alertes sur erreurs
+- [ ] Documenter chaque fonction
+- [ ] Tests unitaires
+- [ ] Tests d'intégration
+
+---
+
+**Prochaine étape**: Déployer et tester ! 🎉

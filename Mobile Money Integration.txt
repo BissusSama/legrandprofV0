@@ -1,0 +1,597 @@
+# 💰 Guide d'Intégration Mobile Money
+
+Ce guide explique comment intégrer **Orange Money** et **MTN Mobile Money** dans l'application LeGrandProf.
+
+---
+
+## 📋 Table des Matières
+
+1. [Prérequis](#prérequis)
+2. [Orange Money](#orange-money)
+3. [MTN Mobile Money](#mtn-mobile-money)
+4. [Architecture](#architecture)
+5. [Implémentation Cloud Functions](#cloud-functions)
+6. [Frontend Flutter](#frontend)
+7. [Webhooks & Callbacks](#webhooks)
+8. [Tests & Sandbox](#tests)
+
+---
+
+## 🎯 Prérequis
+
+### Orange Money
+1. Créer un compte développeur sur [Orange Developer](https://developer.orange.com/)
+2. S'inscrire pour l'API Orange Money
+3. Obtenir :
+   - `CLIENT_ID`
+   - `CLIENT_SECRET`
+   - `MERCHANT_KEY`
+
+### MTN Mobile Money
+1. S'inscrire sur [MTN MoMo Developer Portal](https://momodeveloper.mtn.com/)
+2. Créer une application
+3. Obtenir :
+   - `API_USER`
+   - `API_KEY`
+   - `SUBSCRIPTION_KEY`
+
+---
+
+## 🟠 Orange Money Integration
+
+### Étape 1: Configuration des Credentials
+
+Créer un fichier `functions/.env` :
+
+```env
+# Orange Money Credentials
+ORANGE_MONEY_CLIENT_ID=your_client_id
+ORANGE_MONEY_CLIENT_SECRET=your_client_secret
+ORANGE_MONEY_MERCHANT_KEY=your_merchant_key
+ORANGE_MONEY_BASE_URL=https://api.orange.com/orange-money-webpay/dev/v1
+
+# Mode (sandbox ou production)
+ORANGE_MONEY_MODE=sandbox
+```
+
+### Étape 2: Cloud Function pour Orange Money
+
+Créer `functions/src/orangeMoney.ts` :
+
+```typescript
+import * as functions from 'firebase-functions';
+import * as admin from 'firebase-admin';
+import axios from 'axios';
+
+// Configuration
+const config = {
+  clientId: functions.config().orange.client_id,
+  clientSecret: functions.config().orange.client_secret,
+  merchantKey: functions.config().orange.merchant_key,
+  baseUrl: 'https://api.orange.com/orange-money-webpay/dev/v1',
+};
+
+/**
+ * Obtenir un token d'accès OAuth2
+ */
+async function getAccessToken(): Promise<string> {
+  const auth = Buffer.from(`${config.clientId}:${config.clientSecret}`).toString('base64');
+  
+  try {
+    const response = await axios.post(
+      'https://api.orange.com/oauth/v3/token',
+      'grant_type=client_credentials',
+      {
+        headers: {
+          'Authorization': `Basic ${auth}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+      }
+    );
+    
+    return response.data.access_token;
+  } catch (error) {
+    console.error('Erreur lors de l\'obtention du token:', error);
+    throw new Error('Impossible d\'obtenir le token d\'accès');
+  }
+}
+
+/**
+ * Initier un paiement Orange Money
+ */
+export const initiateOrangeMoneyPayment = functions.https.onCall(async (data, context) => {
+  // Vérifier l'authentification
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Non authentifié');
+  }
+
+  const {
+    amount,
+    phoneNumber,
+    missionId,
+    familleId,
+  } = data;
+
+  // Validation
+  if (!amount || !phoneNumber || !missionId) {
+    throw new functions.https.HttpsError('invalid-argument', 'Paramètres manquants');
+  }
+
+  try {
+    // Obtenir le token
+    const accessToken = await getAccessToken();
+    
+    // Générer un order_id unique
+    const orderId = `OM-${Date.now()}-${familleId}`;
+    
+    // Préparer la requête de paiement
+    const paymentData = {
+      merchant_key: config.merchantKey,
+      currency: 'XAF', // Franc CFA
+      order_id: orderId,
+      amount: amount,
+      return_url: `https://legrandprof.cm/payment-success`,
+      cancel_url: `https://legrandprof.cm/payment-cancel`,
+      notif_url: `https://us-central1-legrandprof.cloudfunctions.net/orangeMoneyWebhook`,
+      lang: 'fr',
+      reference: `Mission ${missionId}`,
+    };
+
+    // Envoyer la requête de paiement
+    const response = await axios.post(
+      `${config.baseUrl}/webpayment`,
+      paymentData,
+      {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    // Enregistrer le paiement dans Firestore
+    const paiementRef = await admin.firestore().collection('paiements').add({
+      familleId: familleId,
+      missionId: missionId,
+      montant: amount,
+      nbHeuresAchetees: amount / 2000, // Calcul basé sur le tarif horaire
+      date: admin.firestore.FieldValue.serverTimestamp(),
+      modePaiement: 'orange_money',
+      statut: 'pending',
+      orderId: orderId,
+      phoneNumber: phoneNumber,
+      paymentToken: response.data.payment_token,
+      paymentUrl: response.data.payment_url,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Retourner l'URL de paiement
+    return {
+      success: true,
+      paymentUrl: response.data.payment_url,
+      paymentToken: response.data.payment_token,
+      orderId: orderId,
+      paiementId: paiementRef.id,
+    };
+
+  } catch (error: any) {
+    console.error('Erreur paiement Orange Money:', error.response?.data || error.message);
+    throw new functions.https.HttpsError('internal', 'Erreur lors de l\'initialisation du paiement');
+  }
+});
+
+/**
+ * Webhook pour recevoir les notifications Orange Money
+ */
+export const orangeMoneyWebhook = functions.https.onRequest(async (req, res) => {
+  console.log('Webhook Orange Money reçu:', req.body);
+
+  try {
+    const {
+      order_id,
+      status,
+      txnid,
+    } = req.body;
+
+    if (!order_id || !status) {
+      return res.status(400).send('Données manquantes');
+    }
+
+    // Chercher le paiement dans Firestore
+    const paiementsSnapshot = await admin.firestore()
+      .collection('paiements')
+      .where('orderId', '==', order_id)
+      .limit(1)
+      .get();
+
+    if (paiementsSnapshot.empty) {
+      console.error('Paiement introuvable:', order_id);
+      return res.status(404).send('Paiement introuvable');
+    }
+
+    const paiementDoc = paiementsSnapshot.docs[0];
+    const paiement = paiementDoc.data();
+
+    // Mettre à jour le statut
+    const newStatus = status === 'SUCCESS' ? 'success' : 'failed';
+    
+    await paiementDoc.ref.update({
+      statut: newStatus,
+      transactionId: txnid,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Si le paiement est réussi, mettre à jour la mission
+    if (newStatus === 'success') {
+      const missionRef = admin.firestore().collection('missions').doc(paiement.missionId);
+      
+      await admin.firestore().runTransaction(async (transaction) => {
+        const missionDoc = await transaction.get(missionRef);
+        
+        if (missionDoc.exists) {
+          const currentHeures = missionDoc.data()?.nbHeuresRestantes || 0;
+          const newHeures = currentHeures + paiement.nbHeuresAchetees;
+          
+          transaction.update(missionRef, {
+            nbHeuresRestantes: newHeures,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          });
+        }
+      });
+
+      // Envoyer une notification à la famille
+      await sendNotification(
+        paiement.familleId,
+        'Paiement réussi',
+        `Votre paiement de ${paiement.montant} FCFA a été confirmé`,
+        { type: 'paiement_success', paiementId: paiementDoc.id }
+      );
+
+      // Envoyer une notification au professeur
+      const missionDoc = await admin.firestore().collection('missions').doc(paiement.missionId).get();
+      if (missionDoc.exists && missionDoc.data()?.profId) {
+        await sendNotification(
+          missionDoc.data()!.profId,
+          'Nouveau paiement',
+          'La famille a rechargé des heures de cours',
+          { type: 'paiement_received', missionId: paiement.missionId }
+        );
+      }
+    }
+
+    return res.status(200).send('OK');
+
+  } catch (error) {
+    console.error('Erreur webhook:', error);
+    return res.status(500).send('Erreur serveur');
+  }
+});
+
+/**
+ * Fonction helper pour envoyer des notifications
+ */
+async function sendNotification(
+  userId: string,
+  title: string,
+  body: string,
+  data: any
+) {
+  const userDoc = await admin.firestore().collection('users').doc(userId).get();
+  const fcmToken = userDoc.data()?.fcmToken;
+
+  if (fcmToken) {
+    await admin.messaging().send({
+      token: fcmToken,
+      notification: { title, body },
+      data: data,
+    });
+  }
+}
+```
+
+---
+
+## 🟡 MTN Mobile Money Integration
+
+### Étape 1: Configuration
+
+Ajouter dans `functions/.env` :
+
+```env
+# MTN MoMo Credentials
+MTN_MOMO_API_USER=your_api_user
+MTN_MOMO_API_KEY=your_api_key
+MTN_MOMO_SUBSCRIPTION_KEY=your_subscription_key
+MTN_MOMO_BASE_URL=https://sandbox.momodeveloper.mtn.com
+
+# Mode
+MTN_MOMO_MODE=sandbox
+```
+
+### Étape 2: Cloud Function pour MTN MoMo
+
+Créer `functions/src/mtnMomo.ts` :
+
+```typescript
+import * as functions from 'firebase-functions';
+import * as admin from 'firebase-admin';
+import axios from 'axios';
+import { v4 as uuidv4 } from 'uuid';
+
+const config = {
+  apiUser: functions.config().mtn.api_user,
+  apiKey: functions.config().mtn.api_key,
+  subscriptionKey: functions.config().mtn.subscription_key,
+  baseUrl: 'https://sandbox.momodeveloper.mtn.com',
+};
+
+/**
+ * Créer un token d'accès MTN
+ */
+async function getAccessToken(): Promise<string> {
+  const auth = Buffer.from(`${config.apiUser}:${config.apiKey}`).toString('base64');
+  
+  try {
+    const response = await axios.post(
+      `${config.baseUrl}/collection/token/`,
+      {},
+      {
+        headers: {
+          'Authorization': `Basic ${auth}`,
+          'Ocp-Apim-Subscription-Key': config.subscriptionKey,
+        },
+      }
+    );
+    
+    return response.data.access_token;
+  } catch (error) {
+    console.error('Erreur MTN token:', error);
+    throw new Error('Impossible d\'obtenir le token');
+  }
+}
+
+/**
+ * Initier un paiement MTN MoMo
+ */
+export const initiateMtnMomoPayment = functions.https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError('unauthenticated', 'Non authentifié');
+  }
+
+  const { amount, phoneNumber, missionId, familleId } = data;
+
+  if (!amount || !phoneNumber || !missionId) {
+    throw new functions.https.HttpsError('invalid-argument', 'Paramètres manquants');
+  }
+
+  try {
+    const accessToken = await getAccessToken();
+    const referenceId = uuidv4();
+
+    // Format du numéro : 237XXXXXXXXX
+    const formattedPhone = phoneNumber.replace(/\s/g, '').replace(/^\+/, '');
+
+    const paymentData = {
+      amount: amount.toString(),
+      currency: 'XAF',
+      externalId: `MISSION-${missionId}`,
+      payer: {
+        partyIdType: 'MSISDN',
+        partyId: formattedPhone,
+      },
+      payerMessage: `Paiement cours LeGrandProf`,
+      payeeNote: `Mission ${missionId}`,
+    };
+
+    // Envoyer la requête de paiement
+    await axios.post(
+      `${config.baseUrl}/collection/v1_0/requesttopay`,
+      paymentData,
+      {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'X-Reference-Id': referenceId,
+          'X-Target-Environment': 'sandbox',
+          'Ocp-Apim-Subscription-Key': config.subscriptionKey,
+          'Content-Type': 'application/json',
+        },
+      }
+    );
+
+    // Enregistrer dans Firestore
+    const paiementRef = await admin.firestore().collection('paiements').add({
+      familleId,
+      missionId,
+      montant: amount,
+      nbHeuresAchetees: amount / 2000,
+      date: admin.firestore.FieldValue.serverTimestamp(),
+      modePaiement: 'mtn_momo',
+      statut: 'pending',
+      referenceId: referenceId,
+      phoneNumber: phoneNumber,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Vérifier le statut après 5 secondes
+    setTimeout(async () => {
+      await checkMtnPaymentStatus(referenceId, paiementRef.id);
+    }, 5000);
+
+    return {
+      success: true,
+      referenceId: referenceId,
+      paiementId: paiementRef.id,
+      message: 'Veuillez confirmer le paiement sur votre téléphone',
+    };
+
+  } catch (error: any) {
+    console.error('Erreur MTN MoMo:', error.response?.data || error.message);
+    throw new functions.https.HttpsError('internal', 'Erreur paiement');
+  }
+});
+
+/**
+ * Vérifier le statut d'un paiement MTN
+ */
+async function checkMtnPaymentStatus(referenceId: string, paiementId: string) {
+  try {
+    const accessToken = await getAccessToken();
+
+    const response = await axios.get(
+      `${config.baseUrl}/collection/v1_0/requesttopay/${referenceId}`,
+      {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'X-Target-Environment': 'sandbox',
+          'Ocp-Apim-Subscription-Key': config.subscriptionKey,
+        },
+      }
+    );
+
+    const status = response.data.status;
+    const newStatus = status === 'SUCCESSFUL' ? 'success' : 'failed';
+
+    // Mettre à jour Firestore
+    const paiementRef = admin.firestore().collection('paiements').doc(paiementId);
+    const paiementDoc = await paiementRef.get();
+    const paiement = paiementDoc.data();
+
+    await paiementRef.update({
+      statut: newStatus,
+      transactionId: response.data.financialTransactionId,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+
+    // Si succès, mettre à jour la mission
+    if (newStatus === 'success' && paiement) {
+      await updateMissionCredits(paiement.missionId, paiement.nbHeuresAchetees);
+      await sendNotification(
+        paiement.familleId,
+        'Paiement réussi',
+        `Votre paiement de ${paiement.montant} FCFA a été confirmé`
+      );
+    }
+
+  } catch (error) {
+    console.error('Erreur vérification statut:', error);
+  }
+}
+
+async function updateMissionCredits(missionId: string, heures: number) {
+  const missionRef = admin.firestore().collection('missions').doc(missionId);
+  
+  await admin.firestore().runTransaction(async (transaction) => {
+    const missionDoc = await transaction.get(missionRef);
+    
+    if (missionDoc.exists) {
+      const current = missionDoc.data()?.nbHeuresRestantes || 0;
+      transaction.update(missionRef, {
+        nbHeuresRestantes: current + heures,
+      });
+    }
+  });
+}
+```
+
+---
+
+## 🏗 Architecture Complète
+
+```
+┌─────────────┐
+│   Flutter   │
+│     App     │
+└──────┬──────┘
+       │ 1. Initier paiement
+       ▼
+┌──────────────────┐
+│ Cloud Functions  │
+│  (API Gateway)   │
+└──────┬───────────┘
+       │ 2. Appel API
+       ▼
+┌─────────────────────┐
+│  Orange Money API   │
+│  ou MTN MoMo API    │
+└──────┬──────────────┘
+       │ 3. Redirection
+       ▼
+┌──────────────┐
+│  Utilisateur │
+│   (Mobile)   │
+└──────┬───────┘
+       │ 4. Validation
+       ▼
+┌─────────────────────┐
+│    Webhook          │
+│ (Cloud Function)    │
+└──────┬──────────────┘
+       │ 5. Update
+       ▼
+┌──────────────┐
+│  Firestore   │
+└──────────────┘
+```
+
+---
+
+## 🔔 Notifications
+
+Ajouter dans les Cloud Functions:
+
+```typescript
+async function sendPaymentNotification(userId: string, amount: number, success: boolean) {
+  const userDoc = await admin.firestore().collection('users').doc(userId).get();
+  const fcmToken = userDoc.data()?.fcmToken;
+
+  if (fcmToken) {
+    await admin.messaging().send({
+      token: fcmToken,
+      notification: {
+        title: success ? 'Paiement réussi ✅' : 'Paiement échoué ❌',
+        body: success 
+          ? `Votre paiement de ${amount} FCFA a été confirmé`
+          : `Votre paiement de ${amount} FCFA a échoué`,
+      },
+      data: {
+        type: 'payment_status',
+        success: success.toString(),
+        amount: amount.toString(),
+      },
+    });
+  }
+}
+```
+
+---
+
+## 🧪 Tests en Sandbox
+
+### Orange Money Test
+- URL: `https://api.orange.com/orange-money-webpay/dev/v1`
+- Numéro test: `+237 6XX XXX XXX`
+- Code PIN: `1234`
+
+### MTN MoMo Test
+- URL: `https://sandbox.momodeveloper.mtn.com`
+- Numéro test: `237XXXXXXXXX`
+- Toute transaction < 1000 XAF réussit automatiquement
+
+---
+
+## ✅ Checklist de Production
+
+- [ ] Obtenir credentials production Orange Money
+- [ ] Obtenir credentials production MTN MoMo
+- [ ] Configurer les webhooks avec HTTPS
+- [ ] Tester tous les scénarios (succès, échec, timeout)
+- [ ] Implémenter retry logic
+- [ ] Logs et monitoring
+- [ ] Sécuriser les secrets avec Firebase Functions config
+- [ ] Valider les signatures webhook
+- [ ] Gérer les idempotence keys
+- [ ] Documentation complète
+
+---
+
+**Prochaine étape**: Voir `CLOUD_FUNCTIONS_GUIDE.md` pour déployer ces fonctions ! 🚀

@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "module": "commonjs", // Changer NodeNext à commonjs
+    "esModuleInterop": true,
+    "moduleResolution": "node", // Changer nodenext à node
+    "noImplicitReturns": true,
+    "noUnusedLocals": true,
+    "outDir": "lib",
+    "sourceMap": true,
+    "strict": true,
+    "target": "es6" // Changer es2017 à es6
+  },
+  "compileOnSave": true,
+  "include": [
+    "src"
+  ]
+}

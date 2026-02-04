@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "689466971790",
+    "project_id": "legrandprof-201db",
+    "storage_bucket": "legrandprof-201db.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:689466971790:android:9db982fec2d1d314195bdf",
+        "android_client_info": {
+          "package_name": "com.example.legrandprof"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBJnJFDvqHMxuN7UEOfk-NfygVWckghgRo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

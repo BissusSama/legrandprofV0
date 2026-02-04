@@ -1,0 +1,289 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ========== FONCTIONS HELPER ==========
+    
+    // Vérifier si l'utilisateur est authentifié
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Vérifier si l'utilisateur est propriétaire
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+    
+    // Récupérer le rôle de l'utilisateur
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    
+    // Vérifier si l'utilisateur est admin
+    function isAdmin() {
+      return isAuthenticated() && getUserRole() in ['admin', 'conseiller', 'finance', 'charge_clientele'];
+    }
+    
+    // Vérifier si l'utilisateur est parent
+    function isParent() {
+      return isAuthenticated() && getUserRole() == 'parent';
+    }
+    
+    // Vérifier si l'utilisateur est professeur
+    function isProf() {
+      return isAuthenticated() && getUserRole() == 'professeur';
+    }
+    
+    // Vérifier si l'utilisateur est directeur financier
+    function isFinance() {
+      return isAuthenticated() && getUserRole() == 'finance';
+    }
+    
+    
+    // ========== COLLECTION: USERS ==========
+    match /users/{userId} {
+      // Lecture: utilisateur lui-même ou admin
+      allow read: if isOwner(userId) || isAdmin();
+      
+      // Création: lors de l'inscription uniquement
+      allow create: if isOwner(userId) 
+                    && request.resource.data.uid == userId
+                    && request.resource.data.role in ['parent', 'professeur'];
+      
+      // Mise à jour: utilisateur lui-même ou admin
+      allow update: if isOwner(userId) || isAdmin();
+      
+      // Suppression: interdite (soft delete via statut)
+      allow delete: if false;
+    }
+    
+    
+    // ========== COLLECTION: ELEVES ==========
+    match /eleves/{eleveId} {
+      // Lecture: famille propriétaire, profs assignés, admin
+      allow read: if isAuthenticated() && (
+        resource.data.familleId == request.auth.uid ||
+        isAdmin() ||
+        // TODO: Vérifier si prof assigné à une mission de cet élève
+        isProf()
+      );
+      
+      // Création: famille uniquement
+      allow create: if isParent() 
+                    && request.resource.data.familleId == request.auth.uid;
+      
+      // Mise à jour: famille propriétaire ou admin
+      allow update: if isAuthenticated() && (
+        resource.data.familleId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      // Suppression: admin uniquement
+      allow delete: if isAdmin();
+    }
+    
+    
+    // ========== COLLECTION: MATIERES ==========
+    match /matieres/{matiereId} {
+      // Lecture: tous les utilisateurs authentifiés
+      allow read: if isAuthenticated();
+      
+      // Écriture: admin uniquement
+      allow write: if isAdmin();
+    }
+    
+    
+    // ========== COLLECTION: CLASSES ==========
+    match /classes/{classeId} {
+      // Lecture: tous les utilisateurs authentifiés
+      allow read: if isAuthenticated();
+      
+      // Écriture: admin uniquement
+      allow write: if isAdmin();
+    }
+    
+    
+    // ========== COLLECTION: MATIERE_CLASSES ==========
+    match /matiereClasses/{matiereClasseId} {
+      // Lecture: tous les utilisateurs authentifiés
+      allow read: if isAuthenticated();
+      
+      // Écriture: admin uniquement
+      allow write: if isAdmin();
+    }
+    
+    
+    // ========== COLLECTION: DEMANDES_COURS ==========
+    match /demandesCours/{demandeId} {
+      // Lecture: famille propriétaire, profs, admin
+      allow read: if isAuthenticated() && (
+        resource.data.familleId == request.auth.uid ||
+        isProf() ||
+        isAdmin()
+      );
+      
+      // Création: famille uniquement
+      allow create: if isParent() 
+                    && request.resource.data.familleId == request.auth.uid;
+      
+      // Mise à jour: famille propriétaire ou admin
+      allow update: if isAuthenticated() && (
+        resource.data.familleId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      // Suppression: famille propriétaire ou admin
+      allow delete: if isAuthenticated() && (
+        resource.data.familleId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      // ========== SOUS-COLLECTION: MATIERES_DEMANDES ==========
+      match /matieresDemandes/{matiereDemandeeId} {
+        // Lecture: idem parent
+        allow read: if isAuthenticated() && (
+          get(/databases/$(database)/documents/demandesCours/$(demandeId)).data.familleId == request.auth.uid ||
+          isProf() ||
+          isAdmin()
+        );
+        
+        // Création: famille ou admin
+        allow create: if isAuthenticated() && (
+          get(/databases/$(database)/documents/demandesCours/$(demandeId)).data.familleId == request.auth.uid ||
+          isAdmin()
+        );
+        
+        // Mise à jour: famille, prof (pour ajouter intérêt), admin
+        allow update: if isAuthenticated() && (
+          get(/databases/$(database)/documents/demandesCours/$(demandeId)).data.familleId == request.auth.uid ||
+          isProf() ||
+          isAdmin()
+        );
+        
+        // Suppression: admin uniquement
+        allow delete: if isAdmin();
+      }
+    }
+    
+    
+    // ========== COLLECTION: MISSIONS ==========
+    match /missions/{missionId} {
+      // Lecture: famille, prof assigné, admin
+      allow read: if isAuthenticated() && (
+        resource.data.familleId == request.auth.uid ||
+        resource.data.profId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      // Création: admin uniquement
+      allow create: if isAdmin();
+      
+      // Mise à jour: famille (validation), prof (déclaration), admin
+      allow update: if isAuthenticated() && (
+        resource.data.familleId == request.auth.uid ||
+        resource.data.profId == request.auth.uid ||
+        isAdmin()
+      );
+      
+      // Suppression: admin uniquement
+      allow delete: if isAdmin();
+      
+      // ========== SOUS-COLLECTION: COURS ==========
+      match /cours/{coursId} {
+        // Lecture: famille de la mission, prof de la mission, admin
+        allow read: if isAuthenticated() && (
+          get(/databases/$(database)/documents/missions/$(missionId)).data.familleId == request.auth.uid ||
+          get(/databases/$(database)/documents/missions/$(missionId)).data.profId == request.auth.uid ||
+          isAdmin()
+        );
+        
+        // Création: prof de la mission uniquement
+        allow create: if isAuthenticated() && 
+                      get(/databases/$(database)/documents/missions/$(missionId)).data.profId == request.auth.uid;
+        
+        // Mise à jour: famille (validation), prof (modification), admin
+        allow update: if isAuthenticated() && (
+          get(/databases/$(database)/documents/missions/$(missionId)).data.familleId == request.auth.uid ||
+          get(/databases/$(database)/documents/missions/$(missionId)).data.profId == request.auth.uid ||
+          isAdmin()
+        );
+        
+        // Suppression: admin uniquement
+        allow delete: if isAdmin();
+      }
+    }
+    
+    
+    // ========== COLLECTION: PAIEMENTS ==========
+    match /paiements/{paiementId} {
+      // Lecture: famille propriétaire, admin, finance
+      allow read: if isAuthenticated() && (
+        resource.data.familleId == request.auth.uid ||
+        isAdmin() ||
+        isFinance()
+      );
+      
+      // Création: famille ou admin/finance
+      allow create: if isAuthenticated() && (
+        (isParent() && request.resource.data.familleId == request.auth.uid) ||
+        isAdmin() ||
+        isFinance()
+      );
+      
+      // Mise à jour: admin/finance uniquement (pour statut)
+      allow update: if isAdmin() || isFinance();
+      
+      // Suppression: interdite
+      allow delete: if false;
+    }
+    
+    
+    // ========== COLLECTION: VIREMENTS_PROFS ==========
+    match /virements_profs/{virementId} {
+      // Lecture: prof concerné, admin, finance
+      allow read: if isAuthenticated() && (
+        resource.data.profId == request.auth.uid ||
+        isAdmin() ||
+        isFinance()
+      );
+      
+      // Création: admin/finance uniquement
+      allow create: if isAdmin() || isFinance();
+      
+      // Mise à jour: admin/finance uniquement
+      allow update: if isAdmin() || isFinance();
+      
+      // Suppression: interdite
+      allow delete: if false;
+    }
+    
+    
+    // ========== COLLECTION: NOTIFICATIONS ==========
+    match /notifications/{notificationId} {
+      // Lecture: destinataire uniquement
+      allow read: if isAuthenticated() && 
+                  resource.data.destinataireId == request.auth.uid;
+      
+      // Création: système uniquement (via Cloud Functions)
+      allow create: if false;
+      
+      // Mise à jour: destinataire (pour marquer comme lu)
+      allow update: if isAuthenticated() && 
+                    resource.data.destinataireId == request.auth.uid &&
+                    request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lue', 'dateLecture']);
+      
+      // Suppression: destinataire ou admin
+      allow delete: if isAuthenticated() && (
+        resource.data.destinataireId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+    
+    
+    // ========== RÈGLE PAR DÉFAUT ==========
+    // Bloquer tout accès non explicitement autorisé
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

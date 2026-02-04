@@ -1,0 +1,74 @@
+name: legrandprof
+description: Application de gestion de cours entre parents et professeurs
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  
+  # Icônes Material et Cupertino
+  cupertino_icons: ^1.0.2
+  
+  # Internationalisation et formatage
+  intl: ^0.20.2
+  
+  # Requêtes HTTP
+  http: ^1.1.0
+  
+  # Sélection d'images
+  image_picker: ^1.0.7
+  
+  # Utilitaires de lancement
+  url_launcher: ^6.2.0
+  
+  # State management
+  provider: ^6.1.1
+  
+  # Firebase - Backend et authentification
+  firebase_core: ^3.8.1
+  firebase_auth: ^5.3.4
+  cloud_firestore: ^5.5.2
+  firebase_storage: ^12.3.6
+  
+  # Stockage local
+  shared_preferences: ^2.2.2
+  
+  # Cache d'images réseau
+  cached_network_image: ^3.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  
+  # Assets - Images et ressources
+  assets:
+    - assets/images/
+    # Vous pouvez aussi spécifier des fichiers individuels si besoin:
+    # - assets/images/image1.jpg
+    # - assets/images/image2.jpg
+    # Ajoutez d'autres dossiers d'assets si nécessaire:
+    # - assets/icons/
+    # - assets/animations/
+  
+  # Polices personnalisées (décommentez si vous en utilisez)
+  # fonts:
+  #   - family: Roboto
+  #     fonts:
+  #       - asset: assets/fonts/Roboto-Regular.ttf
+  #       - asset: assets/fonts/Roboto-Bold.ttf
+  #         weight: 700
+  #   - family: Poppins
+  #     fonts:
+  #       - asset: assets/fonts/Poppins-Regular.ttf
+  #       - asset: assets/fonts/Poppins-SemiBold.ttf
+  #         weight: 600
