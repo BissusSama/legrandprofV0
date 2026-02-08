@@ -600,10 +600,13 @@ class EnfantDetailScreenFirestore extends StatelessWidget {
       body: StreamBuilder<QuerySnapshot>(
         stream: FirebaseFirestore.instance
             .collection('demandes')
-            .where('eleveId', isEqualTo: eleve.id)
-            .orderBy('createdAt', descending: true)
+            .where('parentId', isEqualTo: FirebaseAuth.instance.currentUser?.uid)
+            // .where('eleveId', isEqualTo: eleve.id)  // Temporairement désactivé
+            // .orderBy('createdAt', descending: true)
             .snapshots(),
         builder: (context, snapshot) {
+          print('🔍 Recherche demandes pour parent: ${FirebaseAuth.instance.currentUser?.uid}');
+          
           if (snapshot.connectionState == ConnectionState.waiting) {
             return const Center(
               child: CircularProgressIndicator(
@@ -613,12 +616,33 @@ class EnfantDetailScreenFirestore extends StatelessWidget {
           }
 
           if (snapshot.hasError) {
+            print('❌ Erreur Firestore: ${snapshot.error}');
             return Center(
-              child: Text('Erreur: ${snapshot.error}'),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.error_outline, size: 60, color: Colors.red),
+                  const SizedBox(height: 16),
+                  Text('Erreur: ${snapshot.error}'),
+                ],
+              ),
             );
           }
 
           final demandes = snapshot.data?.docs ?? [];
+          print('📊 Nombre de demandes trouvées: ${demandes.length}');
+          
+          // Filtrer côté client pour cet élève
+          final demandesEleve = demandes.where((doc) {
+            final data = doc.data() as Map<String, dynamic>;
+            final demandeEleveId = data['eleveId'] ?? '';
+            print('   Demande ${doc.id}: eleveId="$demandeEleveId" vs eleve.id="${eleve.id}"');
+            // Accepter si eleveId correspond OU si eleveNom correspond
+            return demandeEleveId == eleve.id || 
+                   data['eleveNom'] == eleve.nomComplet;
+          }).toList();
+          
+          print('✅ Demandes filtrées pour ${eleve.nomComplet}: ${demandesEleve.length}');
 
           return SingleChildScrollView(
             child: Column(
@@ -732,7 +756,7 @@ class EnfantDetailScreenFirestore extends StatelessWidget {
                 const SizedBox(height: 12),
 
                 // Liste des demandes
-                if (demandes.isEmpty)
+                if (demandesEleve.isEmpty)
                   Container(
                     margin: const EdgeInsets.all(20),
                     padding: const EdgeInsets.all(40),
@@ -773,10 +797,10 @@ class EnfantDetailScreenFirestore extends StatelessWidget {
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
                     padding: const EdgeInsets.symmetric(horizontal: 20),
-                    itemCount: demandes.length,
+                    itemCount: demandesEleve.length,
                     itemBuilder: (context, index) {
-                      final demande = demandes[index].data() as Map<String, dynamic>;
-                      final demandeId = demandes[index].id;
+                      final demande = demandesEleve[index].data() as Map<String, dynamic>;
+                      final demandeId = demandesEleve[index].id;
                       return _buildDemandeCard(context, demande, demandeId);
                     },
                   ),

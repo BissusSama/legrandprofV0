@@ -1,4 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+// ============================================================================
+// ÉCRAN LISTE DES CONVERSATIONS - AVEC FIRESTORE
+// ============================================================================
 
 class MessagesParentScreen extends StatefulWidget {
   const MessagesParentScreen({Key? key}) : super(key: key);
@@ -8,44 +14,18 @@ class MessagesParentScreen extends StatefulWidget {
 }
 
 class _MessagesParentScreenState extends State<MessagesParentScreen> {
-  final List<Map<String, dynamic>> conversations = [
-    {
-      'teacherName': 'Daniel TOUKEA',
-      'teacherPhoto': '',
-      'subject': 'Mathématiques',
-      'studentName': 'Anaë',
-      'lastMessage': 'Merci pour la séance d\'aujourd\'hui...',
-      'time': '10:30',
-      'unreadCount': 2,
-      'isOnline': true,
-      'teacherId': '1',
-    },
-    {
-      'teacherName': 'Marie KOUAM',
-      'teacherPhoto': '',
-      'subject': 'Français',
-      'studentName': 'Chloé',
-      'lastMessage': 'Les devoirs sont à rendre demain',
-      'time': 'Hier',
-      'unreadCount': 0,
-      'isOnline': false,
-      'teacherId': '2',
-    },
-    {
-      'teacherName': 'Paul NGONO',
-      'teacherPhoto': '',
-      'subject': 'Physique',
-      'studentName': 'Herman',
-      'lastMessage': 'Excellent travail aujourd\'hui !',
-      'time': '15 oct',
-      'unreadCount': 1,
-      'isOnline': true,
-      'teacherId': '3',
-    },
-  ];
+  final String? _currentUserId = FirebaseAuth.instance.currentUser?.uid;
 
   @override
   Widget build(BuildContext context) {
+    if (_currentUserId == null) {
+      return Scaffold(
+        body: Center(
+          child: Text('Erreur: Utilisateur non connecté'),
+        ),
+      );
+    }
+
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
@@ -67,14 +47,46 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
           ),
         ],
       ),
-      body: conversations.isEmpty
-          ? _buildEmptyState()
-          : ListView.builder(
-              itemCount: conversations.length,
-              itemBuilder: (context, index) {
-                return _buildConversationCard(conversations[index]);
-              },
-            ),
+      body: StreamBuilder<QuerySnapshot>(
+        // Récupérer toutes les conversations où le parent participe
+        stream: FirebaseFirestore.instance
+            .collection('conversations')
+            .where('participantIds', arrayContains: _currentUserId)
+            .orderBy('lastMessageTime', descending: true)
+            .snapshots(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: CircularProgressIndicator(
+                color: Color(0xFF6B46C1),
+              ),
+            );
+          }
+
+          if (snapshot.hasError) {
+            return Center(
+              child: Text('Erreur: ${snapshot.error}'),
+            );
+          }
+
+          final conversations = snapshot.data?.docs ?? [];
+
+          if (conversations.isEmpty) {
+            return _buildEmptyState();
+          }
+
+          return ListView.builder(
+            itemCount: conversations.length,
+            itemBuilder: (context, index) {
+              final conversationData =
+                  conversations[index].data() as Map<String, dynamic>;
+              final conversationId = conversations[index].id;
+              return _buildConversationCard(
+                  conversationData, conversationId);
+            },
+          );
+        },
+      ),
     );
   }
 
@@ -104,7 +116,6 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
             style: TextStyle(
               fontSize: 14,
               color: Colors.grey[500],
-              height: 1.4,
             ),
           ),
         ],
@@ -112,7 +123,29 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
     );
   }
 
-  Widget _buildConversationCard(Map<String, dynamic> conversation) {
+  Widget _buildConversationCard(
+      Map<String, dynamic> conversation, String conversationId) {
+    // Récupérer les infos de l'autre participant (le professeur)
+    final participantIds =
+        List<String>.from(conversation['participantIds'] ?? []);
+    final otherParticipantId = participantIds.firstWhere(
+      (id) => id != _currentUserId,
+      orElse: () => '',
+    );
+
+    final teacherName = conversation['teacherName'] ?? 'Professeur';
+    final subject = conversation['subject'] ?? '';
+    final studentName = conversation['studentName'] ?? '';
+    final lastMessage = conversation['lastMessage'] ?? '';
+    final unreadCount = conversation['unreadCount_$_currentUserId'] ?? 0;
+    final isOnline = conversation['teacherOnline'] ?? false;
+
+    // Formater le timestamp
+    final lastMessageTime = conversation['lastMessageTime'] as Timestamp?;
+    final timeStr = lastMessageTime != null
+        ? _formatTime(lastMessageTime.toDate())
+        : '';
+
     return InkWell(
       onTap: () {
         // Navigation vers le chat
@@ -120,9 +153,11 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
           context,
           MaterialPageRoute(
             builder: (context) => ParentChatScreen(
-              teacherName: conversation['teacherName'],
-              teacherRole: conversation['subject'],
-              teacherId: conversation['teacherId'] ?? '1',
+              conversationId: conversationId,
+              teacherName: teacherName,
+              teacherRole: subject,
+              teacherId: otherParticipantId,
+              studentName: studentName,
             ),
           ),
         );
@@ -143,7 +178,7 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
                   radius: 28,
                   backgroundColor: const Color(0xFF6B46C1),
                   child: Text(
-                    conversation['teacherName'][0],
+                    teacherName.isNotEmpty ? teacherName[0] : 'P',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 20,
@@ -151,7 +186,7 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
                     ),
                   ),
                 ),
-                if (conversation['isOnline'])
+                if (isOnline)
                   Positioned(
                     right: 0,
                     bottom: 0,
@@ -179,7 +214,7 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          conversation['teacherName'],
+                          teacherName,
                           style: const TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
@@ -189,7 +224,7 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
                         ),
                       ),
                       Text(
-                        conversation['time'],
+                        timeStr,
                         style: TextStyle(
                           fontSize: 12,
                           color: Colors.grey[600],
@@ -198,25 +233,26 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    '${conversation['subject']} • ${conversation['studentName']}',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: Colors.grey[600],
+                  if (subject.isNotEmpty && studentName.isNotEmpty)
+                    Text(
+                      '$subject • $studentName',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Colors.grey[600],
+                      ),
                     ),
-                  ),
                   const SizedBox(height: 6),
                   Row(
                     children: [
                       Expanded(
                         child: Text(
-                          conversation['lastMessage'],
+                          lastMessage,
                           style: TextStyle(
                             fontSize: 14,
-                            color: conversation['unreadCount'] > 0
+                            color: unreadCount > 0
                                 ? Colors.black87
                                 : Colors.grey[600],
-                            fontWeight: conversation['unreadCount'] > 0
+                            fontWeight: unreadCount > 0
                                 ? FontWeight.w500
                                 : FontWeight.normal,
                           ),
@@ -224,7 +260,7 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                      if (conversation['unreadCount'] > 0) ...[
+                      if (unreadCount > 0) ...[
                         const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -236,7 +272,7 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Text(
-                            '${conversation['unreadCount']}',
+                            '$unreadCount',
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 12,
@@ -255,22 +291,43 @@ class _MessagesParentScreenState extends State<MessagesParentScreen> {
       ),
     );
   }
+
+  String _formatTime(DateTime dateTime) {
+    final now = DateTime.now();
+    final difference = now.difference(dateTime);
+
+    if (difference.inMinutes < 60) {
+      return '${difference.inMinutes} min';
+    } else if (difference.inHours < 24) {
+      return '${dateTime.hour}:${dateTime.minute.toString().padLeft(2, '0')}';
+    } else if (difference.inDays == 1) {
+      return 'Hier';
+    } else if (difference.inDays < 7) {
+      return '${difference.inDays}j';
+    } else {
+      return '${dateTime.day}/${dateTime.month}';
+    }
+  }
 }
 
 // ============================================================================
-// ÉCRAN DE CHAT (inclus ici pour éviter les problèmes d'import)
+// ÉCRAN DE CHAT INDIVIDUEL - AVEC FIRESTORE
 // ============================================================================
 
 class ParentChatScreen extends StatefulWidget {
+  final String conversationId;
   final String teacherName;
   final String teacherRole;
   final String teacherId;
+  final String studentName;
 
   const ParentChatScreen({
     Key? key,
+    required this.conversationId,
     required this.teacherName,
     required this.teacherRole,
     required this.teacherId,
+    this.studentName = '',
   }) : super(key: key);
 
   @override
@@ -280,29 +337,13 @@ class ParentChatScreen extends StatefulWidget {
 class _ParentChatScreenState extends State<ParentChatScreen> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-  
-  List<ChatMessage> _messages = [];
+  final String? _currentUserId = FirebaseAuth.instance.currentUser?.uid;
 
   @override
   void initState() {
     super.initState();
-    _messages = [
-      ChatMessage(
-        text: 'Bonsoir Madame,\nJe suis Daniel, et je donnerai des cours à Chloé à compter du 5 octobre 2025 à 17h00 à Biyem Assi Lac.',
-        isMe: false,
-        timestamp: DateTime.now().subtract(const Duration(hours: 5)),
-      ),
-      ChatMessage(
-        text: 'Si vous n\'êtes pas disponible, n\'hésitez pas à me contacter. Nous pourrons ensemble trouver une autre date et heure convenable.',
-        isMe: false,
-        timestamp: DateTime.now().subtract(const Duration(hours: 5)),
-      ),
-      ChatMessage(
-        text: 'Pendant ce premier rendez-vous, je rechargerai avec Chloé et vous.',
-        isMe: false,
-        timestamp: DateTime.now().subtract(const Duration(hours: 4)),
-      ),
-    ];
+    // Marquer les messages comme lus
+    _markMessagesAsRead();
   }
 
   @override
@@ -312,30 +353,85 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
     super.dispose();
   }
 
-  void _sendMessage() {
-    if (_messageController.text.trim().isEmpty) return;
+  Future<void> _markMessagesAsRead() async {
+    if (_currentUserId == null) return;
 
-    setState(() {
-      _messages.add(
-        ChatMessage(
-          text: _messageController.text,
-          isMe: true,
-          timestamp: DateTime.now(),
+    try {
+      // Réinitialiser le compteur de non-lus
+      await FirebaseFirestore.instance
+          .collection('conversations')
+          .doc(widget.conversationId)
+          .update({
+        'unreadCount_$_currentUserId': 0,
+      });
+
+      // Marquer tous les messages non lus comme lus
+      final unreadMessages = await FirebaseFirestore.instance
+          .collection('conversations')
+          .doc(widget.conversationId)
+          .collection('messages')
+          .where('senderId', isNotEqualTo: _currentUserId)
+          .where('read', isEqualTo: false)
+          .get();
+
+      for (var doc in unreadMessages.docs) {
+        await doc.reference.update({'read': true});
+      }
+    } catch (e) {
+      print('Erreur marquage messages lus: $e');
+    }
+  }
+
+  Future<void> _sendMessage() async {
+    if (_messageController.text.trim().isEmpty || _currentUserId == null) {
+      return;
+    }
+
+    final messageText = _messageController.text.trim();
+    _messageController.clear();
+
+    try {
+      // Ajouter le message à la sous-collection
+      await FirebaseFirestore.instance
+          .collection('conversations')
+          .doc(widget.conversationId)
+          .collection('messages')
+          .add({
+        'text': messageText,
+        'senderId': _currentUserId,
+        'timestamp': FieldValue.serverTimestamp(),
+        'read': false,
+      });
+
+      // Mettre à jour la conversation principale
+      await FirebaseFirestore.instance
+          .collection('conversations')
+          .doc(widget.conversationId)
+          .update({
+        'lastMessage': messageText,
+        'lastMessageTime': FieldValue.serverTimestamp(),
+        'unreadCount_${widget.teacherId}': FieldValue.increment(1),
+      });
+
+      // Scroll vers le bas
+      Future.delayed(const Duration(milliseconds: 100), () {
+        if (_scrollController.hasClients) {
+          _scrollController.animateTo(
+            _scrollController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    } catch (e) {
+      print('Erreur envoi message: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erreur lors de l\'envoi: $e'),
+          backgroundColor: Colors.red,
         ),
       );
-    });
-
-    _messageController.clear();
-    
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
+    }
   }
 
   @override
@@ -360,7 +456,9 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
               ),
               child: Center(
                 child: Text(
-                  widget.teacherName[0].toUpperCase(),
+                  widget.teacherName.isNotEmpty
+                      ? widget.teacherName[0].toUpperCase()
+                      : 'P',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 18,
@@ -398,50 +496,86 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
       ),
       body: Column(
         children: [
+          // Liste des messages
           Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.all(16),
-              itemCount: _messages.length,
-              itemBuilder: (context, index) {
-                final message = _messages[index];
-                return _buildMessageBubble(message);
-              },
-            ),
-          ),
-          
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: ElevatedButton(
-              onPressed: () {
-                setState(() {
-                  _messages.add(
-                    ChatMessage(
-                      text: 'Bien reçu Monsieur Daniel',
-                      isMe: true,
-                      timestamp: DateTime.now(),
+            child: StreamBuilder<QuerySnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('conversations')
+                  .doc(widget.conversationId)
+                  .collection('messages')
+                  .orderBy('timestamp', descending: false)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                      color: Color(0xFF6B46C1),
                     ),
                   );
-                });
+                }
+
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Text('Erreur: ${snapshot.error}'),
+                  );
+                }
+
+                final messages = snapshot.data?.docs ?? [];
+
+                if (messages.isEmpty) {
+                  return Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.chat_bubble_outline,
+                          size: 60,
+                          color: Colors.grey[400],
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          'Aucun message',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: Colors.grey[600],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Envoyez votre premier message',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: Colors.grey[500],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                return ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.all(16),
+                  itemCount: messages.length,
+                  itemBuilder: (context, index) {
+                    final messageData =
+                        messages[index].data() as Map<String, dynamic>;
+                    final isMe = messageData['senderId'] == _currentUserId;
+                    final text = messageData['text'] ?? '';
+                    final timestamp = messageData['timestamp'] as Timestamp?;
+
+                    return _buildMessageBubble(
+                      text: text,
+                      isMe: isMe,
+                      timestamp: timestamp?.toDate(),
+                    );
+                  },
+                );
               },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF3B82F6),
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-              child: const Text(
-                'Bien reçu Monsieur Daniel',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
-                ),
-              ),
             ),
           ),
-          
+
+          // Zone de saisie
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -506,15 +640,19 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
     );
   }
 
-  Widget _buildMessageBubble(ChatMessage message) {
+  Widget _buildMessageBubble({
+    required String text,
+    required bool isMe,
+    DateTime? timestamp,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Row(
         mainAxisAlignment:
-            message.isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+            isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (!message.isMe) ...[
+          if (!isMe) ...[
             Container(
               width: 32,
               height: 32,
@@ -524,7 +662,9 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
               ),
               child: Center(
                 child: Text(
-                  widget.teacherName[0].toUpperCase(),
+                  widget.teacherName.isNotEmpty
+                      ? widget.teacherName[0].toUpperCase()
+                      : 'P',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 14,
@@ -537,9 +677,8 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
           ],
           Flexible(
             child: Column(
-              crossAxisAlignment: message.isMe
-                  ? CrossAxisAlignment.end
-                  : CrossAxisAlignment.start,
+              crossAxisAlignment:
+                  isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -547,9 +686,7 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
                     vertical: 12,
                   ),
                   decoration: BoxDecoration(
-                    color: message.isMe
-                        ? const Color(0xFF6B46C1)
-                        : Colors.white,
+                    color: isMe ? const Color(0xFF6B46C1) : Colors.white,
                     borderRadius: BorderRadius.circular(16),
                     boxShadow: [
                       BoxShadow(
@@ -561,22 +698,24 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
                     ],
                   ),
                   child: Text(
-                    message.text,
+                    text,
                     style: TextStyle(
-                      color: message.isMe ? Colors.white : Colors.black87,
+                      color: isMe ? Colors.white : Colors.black87,
                       fontSize: 15,
                       height: 1.4,
                     ),
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  _formatTime(message.timestamp),
-                  style: TextStyle(
-                    color: Colors.grey[500],
-                    fontSize: 12,
+                if (timestamp != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _formatMessageTime(timestamp),
+                    style: TextStyle(
+                      color: Colors.grey[500],
+                      fontSize: 12,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -585,7 +724,7 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
     );
   }
 
-  String _formatTime(DateTime dateTime) {
+  String _formatMessageTime(DateTime dateTime) {
     final now = DateTime.now();
     final difference = now.difference(dateTime);
 
@@ -599,16 +738,4 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
       return '${dateTime.day}/${dateTime.month}/${dateTime.year}';
     }
   }
-}
-
-class ChatMessage {
-  final String text;
-  final bool isMe;
-  final DateTime timestamp;
-
-  ChatMessage({
-    required this.text,
-    required this.isMe,
-    required this.timestamp,
-  });
 }
