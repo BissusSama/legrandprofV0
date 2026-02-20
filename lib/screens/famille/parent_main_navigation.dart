@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'parent_home_screen_new.dart';
-import 'mes_enfants_screen.dart'; // ✅ Bon import
-import 'messages_parent_screen.dart';
+import 'mes_enfants_screen.dart'; // ✅ Bon import - version principale
+import 'parent_enfants_messages_system.dart' hide MesEnfantsScreen; // ✅ Import correct pour MessagesParentScreen, cache MesEnfantsScreen
 import 'parent_profile_screen.dart';
 
 // ============================================================================
@@ -19,7 +19,7 @@ class _ParentMainNavigationState extends State<ParentMainNavigation> {
 
   // Liste des pages
   late final List<Widget> _pages = [
-    ParentHomeScreenNew(), // ✅ Page d'accueil (sans const)
+    ParentHomeScreenRealData(), // ✅ Page d'accueil (sans const)
     MesEnfantsScreen(), // ✅ Mes Enfants
     MessagesParentScreen(), // ✅ Messages
     ParentProfileScreen(), // ✅ Profil

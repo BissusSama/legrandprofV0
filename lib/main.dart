@@ -6,9 +6,12 @@ import 'firebase_options.dart';
 
 // Services
 import 'services/auth_service.dart';
+import 'services/messaging_service.dart'; // 🆕 Service de messagerie
+import 'services/paiement_service.dart'; // 🆕 Service de paiement
 
 // Configuration Firestore
 import 'config/init_firestore_data.dart';
+import 'config/init_admin.dart'; // 🆕 Script d'initialisation admin
 
 // Écrans de base
 import 'screens/splash_screen.dart';
@@ -18,14 +21,12 @@ import 'screens/auth/signup_screen.dart';
 
 // Écrans Parent/Famille
 import 'screens/famille/parent_find_teacher_flow.dart';
-// import 'screens/famille/parent_enfants_messages_system.dart'; // ❌ Ancien fichier - commenté pour éviter conflit
-import 'screens/famille/mes_enfants_screen.dart'; // ✅ Nouveau fichier
-import 'screens/famille/messages_parent_screen.dart'; // ✅ Messages
+import 'screens/famille/mes_enfants_screen.dart';
+import 'screens/famille/messages_parent_screen_improved.dart'; // 🆕 Nouveau système de messagerie
 import 'screens/famille/parent_profile_complete.dart';
-import 'screens/famille/parent_home_screen_new.dart';
+import 'screens/famille/parent_home_screen_new.dart'; // ParentHomeScreenRealData
 import 'screens/famille/parent_profile_screen.dart';
 import 'screens/famille/parent_teacher_profile_screen.dart' as TeacherProfile;
-import 'screens/famille/parent_chat_screen.dart' as ChatScreen;
 
 // 🆕 NOUVEAUX ÉCRANS - Demandes
 import 'screens/famille/mes_demandes_screen.dart';
@@ -34,8 +35,9 @@ import 'screens/famille/demande_detail_screen.dart';
 // Nouvelles interfaces
 import 'screens/famille/student_behavior_screen.dart';
 import 'screens/famille/course_reports_screen.dart';
-import 'screens/famille/recharge_screen.dart';
 import 'screens/famille/teacher_search_screen.dart';
+import 'screens/famille/payments_screen.dart'; // 🆕 Écran de paiements
+import 'screens/famille/recharge_screen_complete.dart'; // 🆕 Nouveau système de recharge
 
 // Écrans Recherche & Demandes
 import 'recherche&demandes/demande_cours_screen.dart';
@@ -82,6 +84,9 @@ import 'screens/admin/gestion_missions_screen.dart';
 import 'screens/admin/gestion_finance_screen.dart';
 import 'screens/admin/attribution_prof_screen.dart';
 
+// 🆕 Helpers
+import 'helpers/conversation_helper.dart';
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   
@@ -93,6 +98,11 @@ void main() async {
   // print('🔥 Initialisation des données Firestore...');
   // await runFirestoreInit();
   // print('✅ Initialisation terminée !');
+  
+  // 🔐 INITIALISATION SUPERADMIN - EXÉCUTER UNE SEULE FOIS PUIS COMMENTER !
+  // print('🔐 Création du compte superadmin...');
+  // await AdminInitializer.createSuperAdmin();
+  // print('✅ Superadmin créé ! Email: superadmin@legrandprof.com | Mot de passe: 123456789');
   
   runApp(const LeGrandProfApp());
 }
@@ -106,6 +116,18 @@ class LeGrandProfApp extends StatelessWidget {
       providers: [
         Provider<AuthService>(
           create: (_) => AuthService(),
+        ),
+        // 🆕 Service de messagerie disponible partout
+        Provider<MessagingService>(
+          create: (_) => MessagingService(),
+        ),
+        // 🆕 Service de paiement disponible partout
+        Provider<PaiementService>(
+          create: (_) => PaiementService(),
+        ),
+        // 🆕 Helper pour les conversations
+        Provider<ConversationHelper>(
+          create: (_) => ConversationHelper(),
         ),
       ],
       child: MaterialApp(
@@ -175,11 +197,13 @@ class LeGrandProfApp extends StatelessWidget {
       '/login': (context) => LoginScreen(role: 'parent'),
       '/signup': (context) => SignupScreen(role: 'parent'),
       
-      '/parent': (context) => ParentHomeScreenNew(),
-      '/parent/home': (context) => ParentHomeScreenNew(),
+      '/parent': (context) => ParentHomeScreenRealData(),
+      '/parent/home': (context) => ParentHomeScreenRealData(),
       '/parent/mes-enfants': (context) => MesEnfantsScreen(),
-      '/parent/messages': (context) => MessagesParentScreen(),
+      // 🆕 Nouveau système de messagerie
+      '/parent/messages': (context) => MessagesParentScreenImproved(),
       '/parent/profil': (context) => ParentProfileScreen(),
+      '/parent/profil-complete': (context) => ParentProfileCompleteScreen(),
       '/parent/recherche': (context) => TeacherSearchScreen(),
       '/parent/recherche-prof': (context) => TeacherSearchScreen(),
       '/teacher-search': (context) => TeacherSearchScreen(),
@@ -187,11 +211,8 @@ class LeGrandProfApp extends StatelessWidget {
       // 🆕 Routes Demandes
       '/parent/mes-demandes': (context) => MesDemandesScreen(),
       
-      '/recharge': (context) => RechargeScreen(
-        studentName: 'Élève',
-        studentClass: 'Classe',
-        subject: 'Matière',
-      ),
+      // 🆕 Routes Paiements
+      '/parent/payments': (context) => const PaymentsScreen(),
       
       '/parent/demande-cours-old': (context) => DemandeCoursScreen(),
       '/recherche-prof-old': (context) => RechercheProfScreen(),
@@ -211,7 +232,7 @@ class LeGrandProfApp extends StatelessWidget {
       '/prof/notes-avis': (context) => NotesAvisScreen(),
       '/prof/remuneration': (context) => RemunerationScreen(),
       '/prof/declarer-seance': (context) => DeclarerSeanceScreen(),
-      '/prof/rapport-seance': (context) => RapportSeanceScreen(),
+      '/prof/rapport-seance': (context) => const DeclarerSeanceScreen(),
       '/prof/programme-cours': (context) => ProgrammeCoursFormScreen(),
       '/prof/date-premier-cours': (context) => DatePremierCoursScreen(),
       '/prof/ressources': (context) => RessourcesScreen(),
@@ -258,15 +279,18 @@ class LeGrandProfApp extends StatelessWidget {
       }
     }
     
+    // 🆕 Route pour le chat amélioré
     if (settings.name == '/parent/chat') {
       final args = settings.arguments as Map<String, dynamic>?;
       
       if (args != null) {
         return MaterialPageRoute(
-          builder: (context) => ChatScreen.ParentChatScreen(
+          builder: (context) => ParentChatScreenImproved(
+            conversationId: args['conversationId'] ?? '',
             teacherName: args['teacherName'] ?? 'Professeur',
             teacherRole: args['teacherRole'] ?? 'Matière',
-            teacherId: args['teacherId'] ?? '1',
+            teacherId: args['teacherId'] ?? '',
+            studentName: args['studentName'] ?? 'Élève',
           ),
         );
       }
@@ -381,33 +405,37 @@ class LeGrandProfApp extends StatelessWidget {
     if (settings.name == '/parent/validation-rapport') {
       final args = settings.arguments as Map<String, dynamic>?;
       
-      if (args != null && args['report'] != null) {
+      if (args != null && args['seanceId'] != null) {
         return MaterialPageRoute(
           builder: (context) => ReportValidationScreen(
-            report: args['report'],
+            seanceId: args['seanceId'],
+            dateLabel: args['dateLabel'] ?? '',
+            duree: args['duree'] ?? '',
+            rapport: args['rapport'] ?? '',
           ),
         );
       }
     }
     
-    if (settings.name == '/parent/recharge') {
+    // 🆕 Route pour le nouveau système de recharge complet
+    if (settings.name == '/parent/recharge' || settings.name == '/parent/recharge-complete') {
       final args = settings.arguments as Map<String, dynamic>?;
       
       if (args != null) {
         return MaterialPageRoute(
-          builder: (context) => RechargeScreen(
-            studentName: args['studentName'] ?? 'Élève',
-            studentClass: args['studentClass'] ?? 'Classe',
-            subject: args['subject'] ?? 'Matière',
+          builder: (context) => RechargeScreenComplete(
+            eleveId: args['eleveId'] ?? '',
+            eleveNom: args['eleveNom'] ?? args['childName'] ?? 'Élève',
+            eleveClasse: args['eleveClasse'] ?? args['childInfo'] ?? 'Classe',
           ),
         );
       }
       
       return MaterialPageRoute(
-        builder: (context) => RechargeScreen(
-          studentName: 'Élève',
-          studentClass: 'Classe',
-          subject: 'Matière',
+        builder: (context) => RechargeScreenComplete(
+          eleveId: '',
+          eleveNom: 'Élève',
+          eleveClasse: 'Classe',
         ),
       );
     }

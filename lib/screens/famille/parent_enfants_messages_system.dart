@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../../utils/snackbar_helper.dart';
 
 // ============================================================================
@@ -1223,30 +1225,8 @@ class MessagesParentScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF5F5F7),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: const Text(
-          'Messages',
-          style: TextStyle(
-            color: Colors.black,
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.settings_outlined, color: Colors.black),
-            onPressed: () {},
-          ),
-        ],
-      ),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 100),
+        padding: const EdgeInsets.only(top: 60, bottom: 20), // ✅ Padding réduit car pas de bottom nav ici
         children: [
           // Section Professeurs
           Padding(
@@ -1277,7 +1257,7 @@ class MessagesParentScreen extends StatelessWidget {
           ...support.map((message) => _buildMessageItem(context, message)),
         ],
       ),
-      bottomNavigationBar: _buildBottomNavBar(context, 2), // Index 2 = Messages
+      // ✅ Pas de bottomNavigationBar ici car géré par parent_main_navigation
     );
   }
 
@@ -1383,6 +1363,64 @@ class ChatParentScreen extends StatefulWidget {
 class _ChatParentScreenState extends State<ChatParentScreen> {
   final TextEditingController _messageController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+  final String? _currentUserId = FirebaseAuth.instance.currentUser?.uid;
+  
+  String? _conversationId;
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeConversation();
+  }
+
+  Future<void> _initializeConversation() async {
+    if (_currentUserId == null) {
+      setState(() => _isLoading = false);
+      return;
+    }
+
+    try {
+      // Chercher une conversation existante entre le parent et le prof
+      final conversationsQuery = await _firestore
+          .collection('conversations')
+          .where('participants', arrayContains: _currentUserId)
+          .get();
+
+      for (var doc in conversationsQuery.docs) {
+        final data = doc.data();
+        final participants = List<String>.from(data['participants'] ?? []);
+        
+        // Si la conversation contient le prof (on utilise le nom pour l'instant)
+        // TODO: Améliorer en utilisant l'ID du prof
+        if (participants.length == 2) {
+          _conversationId = doc.id;
+          break;
+        }
+      }
+
+      // Si aucune conversation n'existe, en créer une
+      if (_conversationId == null) {
+        final newConv = await _firestore.collection('conversations').add({
+          'participants': [_currentUserId, 'prof_id'], // TODO: Utiliser le vrai ID du prof
+          'participantNames': {
+            _currentUserId!: FirebaseAuth.instance.currentUser?.email ?? 'Parent',
+            'prof_id': widget.message.expediteur,
+          },
+          'lastMessage': '',
+          'lastMessageTime': FieldValue.serverTimestamp(),
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        _conversationId = newConv.id;
+      }
+
+      setState(() => _isLoading = false);
+    } catch (e) {
+      print('❌ Erreur initialisation conversation: $e');
+      setState(() => _isLoading = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -1391,10 +1429,92 @@ class _ChatParentScreenState extends State<ChatParentScreen> {
     super.dispose();
   }
 
+  Future<void> _sendMessage() async {
+    if (_messageController.text.trim().isEmpty || _conversationId == null || _currentUserId == null) {
+      return;
+    }
+
+    final messageText = _messageController.text.trim();
+    _messageController.clear();
+
+    try {
+      // Ajouter le message à Firestore
+      await _firestore
+          .collection('conversations')
+          .doc(_conversationId)
+          .collection('messages')
+          .add({
+        'text': messageText,
+        'senderId': _currentUserId,
+        'senderName': FirebaseAuth.instance.currentUser?.email ?? 'Parent',
+        'timestamp': FieldValue.serverTimestamp(),
+        'read': false,
+      });
+
+      // Mettre à jour la dernière activité de la conversation
+      await _firestore.collection('conversations').doc(_conversationId).update({
+        'lastMessage': messageText,
+        'lastMessageTime': FieldValue.serverTimestamp(),
+      });
+
+      // Scroller vers le bas
+      Future.delayed(const Duration(milliseconds: 100), () {
+        if (_scrollController.hasClients) {
+          _scrollController.animateTo(
+            _scrollController.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    } catch (e) {
+      print('❌ Erreur envoi message: $e');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erreur lors de l\'envoi: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_currentUserId == null) {
+      return Scaffold(
+        body: const Center(
+          child: Text('Vous devez être connecté pour accéder aux messages'),
+        ),
+      );
+    }
+
+    if (_isLoading) {
+      return Scaffold(
+        backgroundColor: Colors.grey[50],
+        appBar: AppBar(
+          backgroundColor: Colors.white,
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back, color: Colors.black),
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: Text(
+            widget.message.expediteur,
+            style: const TextStyle(
+              color: Colors.black,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        body: const Center(
+          child: CircularProgressIndicator(color: Color(0xFF6B46C1)),
+        ),
+      );
+    }
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F5F7),
+      backgroundColor: Colors.grey[50],
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
@@ -1404,80 +1524,147 @@ class _ChatParentScreenState extends State<ChatParentScreen> {
         ),
         title: Row(
           children: [
-            Expanded(
-              child: Text(
-                widget.message.expediteur,
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
+            Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
+                color: Color(0xFF6B46C1),
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: Text(
+                  widget.message.expediteur[0].toUpperCase(),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    widget.message.expediteur,
+                    style: const TextStyle(
+                      color: Colors.black,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    widget.message.role == 'prof' ? 'Professeur' : 'Support',
+                    style: const TextStyle(
+                      color: Colors.grey,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
         ),
-        actions: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: Colors.grey[300],
-            child: const Icon(Icons.person, color: Colors.grey, size: 20),
-          ),
-          const SizedBox(width: 12),
-        ],
       ),
       body: Column(
         children: [
           Expanded(
-            child: ListView(
-              controller: _scrollController,
-              padding: const EdgeInsets.all(20),
-              children: [
-                // Message du prof (exemple)
-                _buildReceivedMessage(
-                  'Bonsoir Madame,\n\n'
-                  'Je suis Daniel, et je donnerai des cours particuliers à votre fils à partir de vendredi à domicile pour effectuer le premier cours le :\n\n'
-                  '5 octobre 2025 à 17h00\n'
-                  '5 Biyem Assi Lac\n\n'
-                  'Si vous n\'êtes pas disponible, n\'hésitez pas à m\'en faire part pour que nous convenions d\'une heure convenable.\n\n'
-                  'Puisque votre fils est nouveau et son profil. Ensuite, avec le conseiller pédagogique, nous définirons un programme pour les meilleurs résultats.\n\n'
-                  'Je vous contacterai par téléphone (mon numero étant 677 77 77 77 77).\n\n'
-                  'À très bientôt !\nDaniel TOUKEA',
-                  DateTime.now().subtract(const Duration(hours: 2)),
-                ),
-                const SizedBox(height: 16),
+            child: _conversationId == null
+                ? const Center(child: Text('Impossible de charger la conversation'))
+                : StreamBuilder<QuerySnapshot>(
+                    stream: _firestore
+                        .collection('conversations')
+                        .doc(_conversationId)
+                        .collection('messages')
+                        .orderBy('timestamp', descending: false)
+                        .snapshots(),
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting) {
+                        return const Center(
+                          child: CircularProgressIndicator(color: Color(0xFF6B46C1)),
+                        );
+                      }
 
-                // Bouton de réponse rapide
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      // Envoyer une réponse prédéfinie
-                      SnackBarHelper.showInfo(
-            context,
-            message: 'Message envoyé !',
-          );
+                      if (snapshot.hasError) {
+                        return Center(
+                          child: Text('Erreur: ${snapshot.error}'),
+                        );
+                      }
+
+                      final messages = snapshot.data?.docs ?? [];
+
+                      if (messages.isEmpty) {
+                        return Center(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(Icons.chat_bubble_outline, size: 60, color: Colors.grey[400]),
+                              const SizedBox(height: 16),
+                              Text(
+                                'Aucun message',
+                                style: TextStyle(fontSize: 16, color: Colors.grey[600]),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Commencez la conversation',
+                                style: TextStyle(fontSize: 14, color: Colors.grey[500]),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+
+                      return ListView.builder(
+                        controller: _scrollController,
+                        padding: const EdgeInsets.all(16),
+                        itemCount: messages.length,
+                        itemBuilder: (context, index) {
+                          final messageDoc = messages[index];
+                          final messageData = messageDoc.data() as Map<String, dynamic>;
+                          final isMe = messageData['senderId'] == _currentUserId;
+                          final text = messageData['text'] ?? '';
+                          final timestamp = messageData['timestamp'] as Timestamp?;
+
+                          return _buildMessageBubble(
+                            text: text,
+                            isMe: isMe,
+                            timestamp: timestamp?.toDate() ?? DateTime.now(),
+                          );
+                        },
+                      );
                     },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF7C3AED),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    child: const Text(
-                      'Bien reçu Monsieur Daniel',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
                   ),
+          ),
+          
+          // Bouton de réponse rapide (optionnel)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: ElevatedButton(
+              onPressed: () {
+                _messageController.text = 'Bien reçu Monsieur ${widget.message.expediteur.split(' ')[0]}';
+                _sendMessage();
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF3B82F6),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
                 ),
-              ],
+              ),
+              child: Text(
+                'Bien reçu Monsieur ${widget.message.expediteur.split(' ')[0]}',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
             ),
           ),
-
+          
           // Zone de saisie
           Container(
             padding: const EdgeInsets.all(16),
@@ -1485,9 +1672,10 @@ class _ChatParentScreenState extends State<ChatParentScreen> {
               color: Colors.white,
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, -4),
+                  color: Colors.grey.withOpacity(0.1),
+                  spreadRadius: 1,
+                  blurRadius: 4,
+                  offset: const Offset(0, -2),
                 ),
               ],
             ),
@@ -1498,34 +1686,39 @@ class _ChatParentScreenState extends State<ChatParentScreen> {
                     child: TextField(
                       controller: _messageController,
                       decoration: InputDecoration(
-                        hintText: 'Écrire un message',
+                        hintText: 'Ecrire un message',
                         hintStyle: TextStyle(color: Colors.grey[400]),
-                        filled: true,
-                        fillColor: const Color(0xFFF5F5F7),
                         border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(25),
-                          borderSide: BorderSide.none,
+                          borderRadius: BorderRadius.circular(24),
+                          borderSide: BorderSide(color: Colors.grey[300]!),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(24),
+                          borderSide: BorderSide(color: Colors.grey[300]!),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(24),
+                          borderSide: const BorderSide(color: Color(0xFF6B46C1)),
                         ),
                         contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 20,
+                          horizontal: 16,
                           vertical: 12,
                         ),
                       ),
+                      maxLines: null,
+                      textCapitalization: TextCapitalization.sentences,
+                      onSubmitted: (_) => _sendMessage(),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  IconButton(
-                    onPressed: () {
-                      // Appeler le professeur
-                      SnackBarHelper.showInfo(
-            context,
-            message: 'Appel en cours...',
-          );
-                    },
-                    icon: const Icon(
-                      Icons.phone,
-                      color: Color(0xFF7C3AED),
-                      size: 28,
+                  const SizedBox(width: 8),
+                  Container(
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF6B46C1),
+                      shape: BoxShape.circle,
+                    ),
+                    child: IconButton(
+                      icon: const Icon(Icons.send, color: Colors.white),
+                      onPressed: _sendMessage,
                     ),
                   ),
                 ],
@@ -1537,48 +1730,102 @@ class _ChatParentScreenState extends State<ChatParentScreen> {
     );
   }
 
-  Widget _buildReceivedMessage(String text, DateTime time) {
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.8,
-        ),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 5,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              text,
-              style: const TextStyle(
-                fontSize: 14,
-                color: Colors.black87,
-                height: 1.5,
+  Widget _buildMessageBubble({
+    required String text,
+    required bool isMe,
+    required DateTime timestamp,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        mainAxisAlignment:
+            isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!isMe) ...[
+            Container(
+              width: 32,
+              height: 32,
+              decoration: const BoxDecoration(
+                color: Color(0xFF6B46C1),
+                shape: BoxShape.circle,
+              ),
+              child: Center(
+                child: Text(
+                  widget.message.expediteur[0].toUpperCase(),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              DateFormat('d MMM yyyy HH:mm', 'fr_FR').format(time),
-              style: TextStyle(
-                fontSize: 11,
-                color: Colors.grey[500],
-              ),
-            ),
+            const SizedBox(width: 8),
           ],
-        ),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: isMe
+                  ? CrossAxisAlignment.end
+                  : CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isMe
+                        ? const Color(0xFF6B46C1)
+                        : Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.grey.withOpacity(0.1),
+                        spreadRadius: 1,
+                        blurRadius: 2,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    text,
+                    style: TextStyle(
+                      color: isMe ? Colors.white : Colors.black87,
+                      fontSize: 15,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _formatTime(timestamp),
+                  style: TextStyle(
+                    color: Colors.grey[500],
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
+  }
+
+  String _formatTime(DateTime dateTime) {
+    final now = DateTime.now();
+    final difference = now.difference(dateTime);
+
+    if (difference.inMinutes < 1) {
+      return 'À l\'instant';
+    } else if (difference.inHours < 1) {
+      return '${difference.inMinutes}min';
+    } else if (difference.inHours < 24) {
+      return '${difference.inHours}h';
+    } else {
+      return '${dateTime.day}/${dateTime.month}/${dateTime.year}';
+    }
   }
 }
 

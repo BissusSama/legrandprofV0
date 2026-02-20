@@ -1,78 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../utils/app_colors.dart';
 import 'mission_detail_screen.dart';
 
-class MissionsProfScreen extends StatefulWidget {
+class MissionsProfScreen extends StatelessWidget {
   const MissionsProfScreen({Key? key}) : super(key: key);
 
   @override
-  State<MissionsProfScreen> createState() => _MissionsProfScreenState();
-}
-
-class _MissionsProfScreenState extends State<MissionsProfScreen> {
-  // Données de test - à remplacer par vraies données Firebase
-  final List<Mission> missions = [
-    Mission(
-      id: '1',
-      studentName: 'Anaë',
-      family: 'DJOU',
-      subject: 'Mathématiques',
-      level: '3ème',
-      status: MissionStatus.enCours,
-      schedule: 'Lun. 17h00-18h30 ; Mer. 16h-17h30 ; Sam. 9h00-11h00',
-      location: 'Biyem-assi Lac, Yaoundé',
-      rate: 1800,
-      profileInfo: ProfileInfo(
-        lastNote: 'Dernière note obtenue en Mathématique : 8/20',
-        lastEval: 'Moyenne générale à la dernière évaluation : 9/20',
-        motivation: 'Motivation face à l\'apprentissage : Elève motivée',
-        workStyle: 'Raisonnement dans le travail : Besoin constant d\'être guidé',
-      ),
-      availability: {
-        'Mercredi': '15h00 à 20h00',
-        'Vendredi': '15h00 à 20h00',
-        'Samedi': '10h00 à 20h00',
-        'Dimanche': '10h00 à 20h00',
-      },
-    ),
-    Mission(
-      id: '2',
-      studentName: 'Thomas',
-      family: 'MBIDA',
-      subject: 'Physique-Chimie',
-      level: '1ère',
-      status: MissionStatus.traitement,
-      schedule: '2 séances d\'1h30 par semaine',
-      location: 'Bastos, Yaoundé',
-      rate: 2000,
-      availability: {
-        'Mercredi': '15h00 à 20h00',
-        'Vendredi': '15h00 à 20h00',
-        'Samedi': '10h00 à 20h00',
-      },
-    ),
-    Mission(
-      id: '3',
-      studentName: 'Marie',
-      family: 'FOSSO',
-      subject: 'Français',
-      level: '2nde',
-      status: MissionStatus.enAttente,
-    ),
-  ];
-
-  @override
   Widget build(BuildContext context) {
-    // Trier: Traitement d'abord, puis En cours
-    final sortedMissions = List<Mission>.from(missions)
-      ..sort((a, b) {
-        if (a.status == MissionStatus.traitement && b.status != MissionStatus.traitement) {
-          return -1;
-        } else if (a.status != MissionStatus.traitement && b.status == MissionStatus.traitement) {
-          return 1;
-        }
-        return 0;
-      });
+    final uid = FirebaseAuth.instance.currentUser?.uid;
 
     return Scaffold(
       backgroundColor: const Color(0xFFE8E5F5),
@@ -89,171 +26,300 @@ class _MissionsProfScreenState extends State<MissionsProfScreen> {
         foregroundColor: Colors.black,
         elevation: 0,
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: ListView.builder(
-          itemCount: sortedMissions.length,
-          itemBuilder: (context, index) {
-            final mission = sortedMissions[index];
-            return _buildMissionCard(context, mission);
-          },
-        ),
-      ),
+      body: uid == null
+          ? const Center(child: Text('Non connecté'))
+          : StreamBuilder<QuerySnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('missions')
+                  .where('professeurId', isEqualTo: uid)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(
+                      color: Color(0xFF6B4CE6),
+                    ),
+                  );
+                }
+
+                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                  return const Center(
+                    child: Text(
+                      'Aucune mission pour le moment',
+                      style: TextStyle(
+                        fontSize: 16,
+                        color: Colors.grey,
+                      ),
+                    ),
+                  );
+                }
+
+                // Trier : traitement d'abord, puis en_cours
+                final docs = snapshot.data!.docs;
+                docs.sort((a, b) {
+                  final aData = a.data() as Map<String, dynamic>;
+                  final bData = b.data() as Map<String, dynamic>;
+                  final aStatut = aData['statut'] ?? '';
+                  final bStatut = bData['statut'] ?? '';
+                  if (aStatut == 'traitement' && bStatut != 'traitement') return -1;
+                  if (aStatut != 'traitement' && bStatut == 'traitement') return 1;
+                  return 0;
+                });
+
+                return Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: ListView.builder(
+                    itemCount: docs.length,
+                    itemBuilder: (context, index) {
+                      final doc = docs[index];
+                      final data = doc.data() as Map<String, dynamic>;
+                      return _MissionCard(
+                        missionId: doc.id,
+                        data: data,
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
     );
   }
+}
 
-  Widget _buildMissionCard(BuildContext context, Mission mission) {
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => MissionDetailScreen(mission: mission),
-          ),
+class _MissionCard extends StatelessWidget {
+  final String missionId;
+  final Map<String, dynamic> data;
+
+  const _MissionCard({
+    required this.missionId,
+    required this.data,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final eleveId = data['eleveId'] as String?;
+    final familleId = data['familleId'] as String?;
+
+    return FutureBuilder<List<DocumentSnapshot>>(
+      future: Future.wait([
+        if (eleveId != null)
+          FirebaseFirestore.instance.collection('eleves').doc(eleveId).get()
+        else
+          Future.value(null as dynamic),
+        if (familleId != null)
+          FirebaseFirestore.instance.collection('familles').doc(familleId).get()
+        else
+          Future.value(null as dynamic),
+      ]),
+      builder: (context, snap) {
+        String studentName = data['prenomEleve'] ?? '—';
+        String level = data['niveauEleve'] ?? '';
+        String family = data['nomFamille'] ?? '';
+        String subject = data['matiere'] ?? '';
+        String? photoUrl;
+
+        if (snap.hasData) {
+          final eleveDoc = snap.data![0];
+          final familleDoc = snap.data![1];
+          if (eleveDoc != null && eleveDoc.exists) {
+            final e = eleveDoc.data() as Map<String, dynamic>;
+            studentName = e['prenom'] ?? studentName;
+            level = e['niveau'] ?? level;
+            photoUrl = e['photoUrl'];
+          }
+          if (familleDoc != null && familleDoc.exists) {
+            final f = familleDoc.data() as Map<String, dynamic>;
+            family = f['nomFamille'] ?? f['prenomParent'] ?? family;
+          }
+        }
+
+        final statut = data['statut'] ?? 'en_attente';
+        final status = _parseStatut(statut);
+
+        // Construire l'objet Mission pour MissionDetailScreen
+        final mission = Mission(
+          id: missionId,
+          studentName: studentName,
+          family: family,
+          subject: subject,
+          level: level,
+          status: status,
+          schedule: data['horaires'],
+          location: data['lieu'],
+          rate: (data['tarifHoraire'] as num?)?.toDouble(),
+          availability: _parseAvailability(data['disponibilites']),
         );
-      },
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 16),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(25),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Stack(
-          children: [
-            Row(
-              children: [
-                // Photo de l'élève - Carrée 65x65px avec border radius 16
-                Container(
-                  width: 65,
-                  height: 65,
-                  decoration: BoxDecoration(
-                    color: Colors.grey[300],
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: const Icon(Icons.person, size: 24, color: Colors.grey),
+
+        return GestureDetector(
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => MissionDetailScreen(mission: mission),
+              ),
+            );
+          },
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(25),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.05),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
                 ),
-                const SizedBox(width: 16),
-                
-                // Informations
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Prénom et classe sur la même ligne
-                      RichText(
-                        text: TextSpan(
-                          children: [
-                            TextSpan(
-                              text: mission.studentName,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black,
-                              ),
+              ],
+            ),
+            child: Stack(
+              children: [
+                Row(
+                  children: [
+                    // Photo de l'élève - Carrée 65x65px avec border radius 18
+                    Container(
+                      width: 65,
+                      height: 65,
+                      decoration: BoxDecoration(
+                        color: Colors.grey[300],
+                        borderRadius: BorderRadius.circular(18),
+                        image: photoUrl != null
+                            ? DecorationImage(
+                                image: NetworkImage(photoUrl),
+                                fit: BoxFit.cover,
+                              )
+                            : null,
+                      ),
+                      child: photoUrl == null
+                          ? const Icon(Icons.person, size: 24, color: Colors.grey)
+                          : null,
+                    ),
+                    const SizedBox(width: 16),
+
+                    // Informations
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // Prénom et classe sur la même ligne
+                          RichText(
+                            text: TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: studentName,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.black,
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: level.isNotEmpty ? ', $level' : '',
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontStyle: FontStyle.italic,
+                                    color: Colors.black,
+                                  ),
+                                ),
+                              ],
                             ),
-                            TextSpan(
-                              text: ', ${mission.level}',
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontStyle: FontStyle.italic,
-                                color: Colors.black,
-                              ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Famille : $family',
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: Colors.grey[600],
                             ),
-                          ],
-                        ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            subject,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              color: Color(0xFF6B46C1),
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Famille : ${mission.family}',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey[600],
-                        ),
+                    ),
+                  ],
+                ),
+
+                // Statut en top right
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: _getStatusColor(status),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      _getStatusText(status),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: _getStatusTextColor(status),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        mission.subject,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Color(0xFF6B46C1),
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ],
             ),
-            
-            // Statut en top right
-            Positioned(
-              top: 0,
-              right: 0,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: _getStatusColor(mission.status),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  _getStatusText(mission.status),
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: _getStatusTextColor(mission.status),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
+  }
+
+  MissionStatus _parseStatut(String s) {
+    switch (s) {
+      case 'en_cours': return MissionStatus.enCours;
+      case 'traitement': return MissionStatus.traitement;
+      default: return MissionStatus.enAttente;
+    }
+  }
+
+  Map<String, String>? _parseAvailability(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is Map) {
+      return raw.map((k, v) => MapEntry(k.toString(), v.toString()));
+    }
+    return null;
   }
 
   Color _getStatusColor(MissionStatus status) {
     switch (status) {
-      case MissionStatus.enCours:
-        return const Color(0xFFD1FAE5);
-      case MissionStatus.traitement:
-        return const Color(0xFFFFEDD5);
-      case MissionStatus.enAttente:
-        return const Color(0xFFE5E7EB);
+      case MissionStatus.enCours: return const Color(0xFFD1FAE5);
+      case MissionStatus.traitement: return const Color(0xFFFFEDD5);
+      case MissionStatus.enAttente: return const Color(0xFFE5E7EB);
     }
   }
 
   Color _getStatusTextColor(MissionStatus status) {
     switch (status) {
-      case MissionStatus.enCours:
-        return const Color(0xFF059669);
-      case MissionStatus.traitement:
-        return const Color(0xFFEA580C);
-      case MissionStatus.enAttente:
-        return const Color(0xFF6B7280);
+      case MissionStatus.enCours: return const Color(0xFF059669);
+      case MissionStatus.traitement: return const Color(0xFFEA580C);
+      case MissionStatus.enAttente: return const Color(0xFF6B7280);
     }
   }
 
   String _getStatusText(MissionStatus status) {
     switch (status) {
-      case MissionStatus.enCours:
-        return 'En cours';
-      case MissionStatus.traitement:
-        return 'Traitement';
-      case MissionStatus.enAttente:
-        return 'En attente';
+      case MissionStatus.enCours: return 'En cours';
+      case MissionStatus.traitement: return 'Traitement';
+      case MissionStatus.enAttente: return 'En attente';
     }
   }
 }
 
-// Modèles de données
+// ─── Modèles de données (identiques à l'original) ───────────────────────────
+
 enum MissionStatus { enCours, traitement, enAttente }
 
 class Mission {

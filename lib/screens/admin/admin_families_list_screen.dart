@@ -1,8 +1,8 @@
 // 📍 Emplacement : lib/screens/admin/admin_families_list_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../utils/app_theme.dart';
-import '../../models/admin_mock_data.dart';
 import '../../widgets/city_selection_bottom_sheet.dart';
 import 'admin_family_profile_screen.dart';
 
@@ -17,17 +17,16 @@ class AdminFamiliesListScreen extends StatefulWidget {
 class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
   String? _filterCity;
   bool _filterOngoingMissions = false;
-  List<Map<String, dynamic>> _filteredFamilies = [];
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
   @override
   void initState() {
     super.initState();
-    _applyFilters();
     _searchController.addListener(() {
-      _searchQuery = _searchController.text.toLowerCase();
-      _applyFilters();
+      setState(() {
+        _searchQuery = _searchController.text.toLowerCase();
+      });
     });
   }
 
@@ -37,54 +36,39 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
     super.dispose();
   }
 
-  void _applyFilters() {
-    setState(() {
-      _filteredFamilies = AdminMockData.families.where((family) {
-        // Filtre par recherche
-        if (_searchQuery.isNotEmpty) {
-          final name = family['name'].toString().toLowerCase();
-          final parentName = family['parentName'].toString().toLowerCase();
-          if (!name.contains(_searchQuery) && !parentName.contains(_searchQuery)) {
-            return false;
-          }
-        }
-        // Filtre par ville
-        if (_filterCity != null && family['city'] != _filterCity) {
-          return false;
-        }
-        // Filtre par missions en cours
-        if (_filterOngoingMissions && family['missions'] == 0) {
-          return false;
-        }
-        return true;
-      }).toList();
-    });
+  /// Construit la query Firestore selon les filtres actifs
+  Query<Map<String, dynamic>> _buildQuery() {
+    Query<Map<String, dynamic>> query =
+        FirebaseFirestore.instance.collection('familles');
+
+    if (_filterCity != null) {
+      query = query.where('ville', isEqualTo: _filterCity);
+    }
+
+    return query.orderBy('nomFamille');
   }
 
-  void _toggleCityFilter(String city) {
-    setState(() {
-      if (_filterCity == city) {
-        _filterCity = null;
-      } else {
-        _filterCity = city;
+  /// Applique les filtres locaux (recherche + missions) sur les docs déjà lus
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _applyLocalFilters(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    return docs.where((doc) {
+      final data = doc.data();
+      final nomFamille = (data['nomFamille'] ?? '').toString().toLowerCase();
+      final nomParent = (data['nomParent'] ?? '').toString().toLowerCase();
+      final prenomParent = (data['prenomParent'] ?? '').toString().toLowerCase();
+
+      // Filtre recherche
+      if (_searchQuery.isNotEmpty) {
+        if (!nomFamille.contains(_searchQuery) &&
+            !nomParent.contains(_searchQuery) &&
+            !prenomParent.contains(_searchQuery)) {
+          return false;
+        }
       }
-      _applyFilters();
-    });
-  }
 
-  void _toggleMissionFilter() {
-    setState(() {
-      _filterOngoingMissions = !_filterOngoingMissions;
-      _applyFilters();
-    });
-  }
-
-  void _clearFilters() {
-    setState(() {
-      _filterCity = null;
-      _filterOngoingMissions = false;
-      _applyFilters();
-    });
+      return true;
+    }).toList();
   }
 
   @override
@@ -94,16 +78,8 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // Header
             _buildHeader(),
-            
-            // Filtres
             _buildFilters(),
-            
-            // Nombre de familles
-            _buildFamilyCount(),
-            
-            // Liste des familles
             Expanded(
               child: _buildFamilyList(),
             ),
@@ -121,11 +97,7 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
         children: [
           GestureDetector(
             onTap: () => Navigator.pop(context),
-            child: const Icon(
-                Icons.arrow_back,
-                color: AppColors.textDark,
-                size: 20,
-              ),
+            child: const Icon(Icons.arrow_back, color: AppColors.textDark, size: 20),
           ),
           const Expanded(
             child: Center(
@@ -139,7 +111,7 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 40), // Pour équilibrer le layout
+          const SizedBox(width: 40),
         ],
       ),
     );
@@ -151,27 +123,27 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
       color: Colors.transparent,
       child: Row(
         children: [
-          // Filtre Mission
+          // Filtre Mission en cours
           _buildFilterChip(
             label: 'Mission',
             isActive: _filterOngoingMissions,
-            onTap: _toggleMissionFilter,
+            onTap: () => setState(() => _filterOngoingMissions = !_filterOngoingMissions),
             showClose: _filterOngoingMissions,
           ),
           const SizedBox(width: 12),
-          
+
           // Filtre Ville
           GestureDetector(
             onTap: () async {
-              if (_filterCity == null) {
-                final city = await CitySelectionBottomSheet.show(
-                  context,
-                  selectedCity: _filterCity,
-                );
-                if (city != null) {
-                  _toggleCityFilter(city);
-                }
+              if (_filterCity != null) {
+                setState(() => _filterCity = null);
+                return;
               }
+              final city = await CitySelectionBottomSheet.show(
+                context,
+                selectedCity: _filterCity,
+              );
+              if (city != null) setState(() => _filterCity = city);
             },
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -186,16 +158,7 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (_filterCity != null) ...[
-                    GestureDetector(
-                      onTap: () {
-                        _toggleCityFilter(_filterCity!);
-                      },
-                      child: const Icon(
-                        Icons.close,
-                        size: 16,
-                        color: Colors.white,
-                      ),
-                    ),
+                    const Icon(Icons.close, size: 16, color: Colors.white),
                     const SizedBox(width: 4),
                   ],
                   Text(
@@ -211,7 +174,7 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
             ),
           ),
           const SizedBox(width: 12),
-          
+
           // Champ de recherche
           Expanded(
             child: Container(
@@ -225,22 +188,12 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
                 controller: _searchController,
                 decoration: const InputDecoration(
                   hintText: 'Rechercher',
-                  hintStyle: TextStyle(
-                    fontSize: 16,
-                    color: AppColors.textLight,
-                  ),
-                  prefixIcon: Icon(
-                    Icons.search,
-                    size:20,
-                    color: AppColors.textLight,
-                  ),
+                  hintStyle: TextStyle(fontSize: 16, color: AppColors.textLight),
+                  prefixIcon: Icon(Icons.search, size: 20, color: AppColors.textLight),
                   border: InputBorder.none,
                   contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
                 ),
-                style: const TextStyle(
-                  fontSize: 16,
-                  color: AppColors.textDark,
-                ),
+                style: const TextStyle(fontSize: 16, color: AppColors.textDark),
               ),
             ),
           ),
@@ -270,11 +223,7 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (showClose) ...[
-              const Icon(
-                Icons.close,
-                size: 16,
-                color: Colors.white,
-              ),
+              const Icon(Icons.close, size: 16, color: Colors.white),
               const SizedBox(width: 4),
             ],
             Text(
@@ -291,96 +240,197 @@ class _AdminFamiliesListScreenState extends State<AdminFamiliesListScreen> {
     );
   }
 
-  Widget _buildFamilyCount() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-      alignment: Alignment.centerLeft,
-      child: Text(
-        '${_filteredFamilies.length} familles',
-        style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: AppColors.textDark,
-        ),
-      ),
-    );
-  }
-
   Widget _buildFamilyList() {
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      itemCount: _filteredFamilies.length,
-      itemBuilder: (context, index) {
-        final family = _filteredFamilies[index];
-        return _buildFamilyItem(family);
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _buildQuery().snapshots(),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snap.hasError) {
+          return Center(child: Text('Erreur: ${snap.error}'));
+        }
+
+        var docs = snap.data?.docs ?? [];
+        docs = _applyLocalFilters(docs);
+
+        // Filtre missions en cours : on a besoin du badge (calculé dans la carte)
+        // On garde tous les docs et on laisse chaque carte se gérer
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Compteur
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Text(
+                '${docs.length} famille${docs.length > 1 ? 's' : ''}',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textDark,
+                ),
+              ),
+            ),
+            Expanded(
+              child: docs.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.family_restroom,
+                              size: 64, color: Colors.grey.shade300),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'Aucune famille trouvée',
+                            style: TextStyle(color: AppColors.textLight),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      itemCount: docs.length,
+                      itemBuilder: (context, index) {
+                        return _FamilyCard(
+                          doc: docs[index],
+                          filterOngoingMissions: _filterOngoingMissions,
+                        );
+                      },
+                    ),
+            ),
+          ],
+        );
       },
     );
   }
+}
 
-  Widget _buildFamilyItem(Map<String, dynamic> family) {
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => AdminFamilyProfileScreen(family: family),
+// ==================== CARTE FAMILLE ====================
+class _FamilyCard extends StatelessWidget {
+  final QueryDocumentSnapshot<Map<String, dynamic>> doc;
+  final bool filterOngoingMissions;
+
+  const _FamilyCard({
+    Key? key,
+    required this.doc,
+    required this.filterOngoingMissions,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final data = doc.data();
+    final nomFamille = data['nomFamille'] ?? '';
+    final nomParent = data['nomParent'] ?? '';
+    final prenomParent = data['prenomParent'] ?? '';
+    final parentDisplay = '$prenomParent $nomParent'.trim();
+
+    return FutureBuilder<int>(
+      future: _countMissionsActives(doc.id),
+      builder: (context, snap) {
+        final nbMissions = snap.data ?? 0;
+
+        // Filtre missions actives côté client
+        if (filterOngoingMissions && nbMissions == 0) {
+          return const SizedBox.shrink();
+        }
+
+        return GestureDetector(
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => AdminFamilyProfileScreen(
+                  family: _toFamilyMap(data, doc.id, nbMissions),
+                ),
+              ),
+            );
+          },
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(25),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        nomFamille,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textDark,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        parentDisplay.isEmpty ? 'Parent non renseigné' : parentDisplay,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          color: AppColors.textLight,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (nbMissions > 0)
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: const BoxDecoration(
+                      color: AppColors.primaryPurple,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Text(
+                        '$nbMissions',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(25),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    family['name'],
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textDark,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    family['parentName'],
-                    style: const TextStyle(
-                      fontSize: 16,
-                      color: AppColors.textLight,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (family['missions'] > 0)
-              Container(
-                width: 28,
-                height: 28,
-                decoration: const BoxDecoration(
-                  color: AppColors.primaryPurple,
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: Text(
-                    '${family['missions']}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
     );
+  }
+
+  Future<int> _countMissionsActives(String familleId) async {
+    final snap = await FirebaseFirestore.instance
+        .collection('missions')
+        .where('familleId', isEqualTo: familleId)
+        .where('statut', isEqualTo: 'en_cours')
+        .get();
+    return snap.docs.length;
+  }
+
+  /// Convertit le document Firestore en map compatible avec AdminFamilyProfileScreen
+  Map<String, dynamic> _toFamilyMap(
+      Map<String, dynamic> data, String id, int nbMissions) {
+    return {
+      'id': id,
+      'name': data['nomFamille'] ?? '',
+      'parentName': '${data['prenomParent'] ?? ''} ${data['nomParent'] ?? ''}'.trim(),
+      'email': data['email'] ?? '',
+      'phone': data['telephone'] ?? '',
+      'city': data['ville'] ?? '',
+      'quartier': data['quartier'] ?? '',
+      'solde': data['solde'] ?? 0,
+      'missions': nbMissions,
+      'photoUrl': data['photoUrl'] ?? '',
+      // Données brutes Firestore conservées pour les sous-écrans
+      '_raw': data,
+      '_familleId': id,
+    };
   }
 }

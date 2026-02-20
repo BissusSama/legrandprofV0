@@ -234,8 +234,8 @@ class _ParentChatScreenState extends State<ParentChatScreen> {
                       shape: BoxShape.circle,
                     ),
                     child: IconButton(
-                      icon: const Icon(Icons.phone, color: Colors.white),
-                      onPressed: () {},
+                      icon: const Icon(Icons.send, color: Colors.white),
+                      onPressed: _sendMessage, // ✅ Bouton d'envoi fonctionnel
                     ),
                   ),
                 ],

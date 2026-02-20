@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'debug_demandes_screen.dart';
 
 // ============================================================================
 // ÉCRAN MES ENFANTS - LISTE DES ENFANTS DU PARENT
@@ -589,6 +590,19 @@ class EnfantDetailScreenFirestore extends StatelessWidget {
           ),
         ),
         actions: [
+          // Bouton Debug
+          IconButton(
+            icon: const Icon(Icons.bug_report, color: Colors.orange),
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (context) => const DebugDemandesScreen(),
+                ),
+              );
+            },
+            tooltip: 'Debug',
+          ),
           IconButton(
             icon: const Icon(Icons.settings, color: Colors.black),
             onPressed: () {
@@ -632,14 +646,29 @@ class EnfantDetailScreenFirestore extends StatelessWidget {
           final demandes = snapshot.data?.docs ?? [];
           print('📊 Nombre de demandes trouvées: ${demandes.length}');
           
+          // Afficher toutes les demandes pour debug
+          for (var doc in demandes) {
+            final data = doc.data() as Map<String, dynamic>;
+            print('   📄 Demande ${doc.id}:');
+            print('      - parentId: ${data['parentId']}');
+            print('      - eleveId: ${data['eleveId']}');
+            print('      - eleveNom: ${data['eleveNom']}');
+            print('      - matiere: ${data['matiere']}');
+          }
+          
+          print('🎯 Élève actuel:');
+          print('   - id: ${eleve.id}');
+          print('   - nomComplet: ${eleve.nomComplet}');
+          
           // Filtrer côté client pour cet élève
           final demandesEleve = demandes.where((doc) {
             final data = doc.data() as Map<String, dynamic>;
             final demandeEleveId = data['eleveId'] ?? '';
-            print('   Demande ${doc.id}: eleveId="$demandeEleveId" vs eleve.id="${eleve.id}"');
+            final demandeEleveNom = data['eleveNom'] ?? '';
+            print('   🔍 Comparaison: eleveId="$demandeEleveId" vs "${eleve.id}" | eleveNom="$demandeEleveNom" vs "${eleve.nomComplet}"');
             // Accepter si eleveId correspond OU si eleveNom correspond
             return demandeEleveId == eleve.id || 
-                   data['eleveNom'] == eleve.nomComplet;
+                   demandeEleveNom == eleve.nomComplet;
           }).toList();
           
           print('✅ Demandes filtrées pour ${eleve.nomComplet}: ${demandesEleve.length}');

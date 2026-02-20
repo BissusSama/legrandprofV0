@@ -1,4 +1,8 @@
+// 📍 Emplacement : lib/screens/admin/attribution_prof_screen.dart
+
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../../utils/app_theme.dart';
 import '../../utils/snackbar_helper.dart';
 
@@ -13,65 +17,205 @@ class AttributionProfScreen extends StatefulWidget {
 
 class _AttributionProfScreenState extends State<AttributionProfScreen> {
   String? _selectedProfId;
-  
-  final List<Map<String, dynamic>> _profs = [
-    {
-      'id': 'PROF001',
-      'nom': 'Daniel TOUKEA DJOU',
-      'age': 30,
-      'note': 4.5,
-      'nbAvis': 56,
-      'nbMissions': 16,
-      'heures': 422.5,
-      'distance': '2.3 km',
-      'disponible': true,
-      'matieres': ['Mathématiques', 'Physiques'],
-      'diplome': 'Licence Physiques',
-      'testScore': 18,
-    },
-    {
-      'id': 'PROF002',
-      'nom': 'Carmen KANMEGNE GOU',
-      'age': 28,
-      'note': 4.8,
-      'nbAvis': 89,
-      'nbMissions': 24,
-      'heures': 687.0,
-      'distance': '3.1 km',
-      'disponible': true,
-      'matieres': ['Français', 'Anglais'],
-      'diplome': 'Master Lettres',
-      'testScore': 19,
-    },
-    {
-      'id': 'PROF003',
-      'nom': 'Elysée Gabriel DJIELE',
-      'age': 32,
-      'note': 4.3,
-      'nbAvis': 45,
-      'nbMissions': 13,
-      'heures': 345.5,
-      'distance': '5.2 km',
-      'disponible': true,
-      'matieres': ['Français', 'Histoire'],
-      'diplome': 'Licence Lettres',
-      'testScore': 16,
-    },
-    {
-      'id': 'PROF004',
-      'nom': 'Joseph FOMEKONG',
-      'age': 35,
-      'note': 4.6,
-      'nbAvis': 67,
-      'nbMissions': 19,
-      'heures': 523.0,
-      'distance': '1.8 km',
-      'disponible': false,
-      'matieres': ['Mathématiques', 'Informatique'],
-      'diplome': 'Master Informatique',
-      'testScore': 17,
-    },
-  ];
+  String _sortBy = 'Distance';
+  bool _isLoading = false;
+
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  // ═══════════════════════════════════════════════════════════════
+  // STREAM FIREBASE : récupérer les professeurs réels
+  // ═══════════════════════════════════════════════════════════════
+
+  Stream<List<Map<String, dynamic>>> _getProfsStream() {
+    return _firestore
+        .collection('professeurs')
+        .snapshots()
+        .map((snapshot) {
+      List<Map<String, dynamic>> profs = [];
+
+      for (var doc in snapshot.docs) {
+        final data = doc.data();
+
+        // Nom complet
+        final nom = '${data['nom'] ?? ''} ${data['prenom'] ?? ''}'.trim();
+        if (nom.isEmpty) continue;
+
+        // Note moyenne
+        double note = (data['noteMoyenne'] ?? data['note'] ?? 0).toDouble();
+        int nbAvis = (data['nbAvis'] ?? data['nombreAvis'] ?? 0).toInt();
+
+        // Missions et heures
+        int nbMissions = (data['nbMissions'] ?? data['nombreMissions'] ?? 0).toInt();
+        double heures = (data['totalHeures'] ?? data['heures'] ?? 0).toDouble();
+
+        // Matières enseignées
+        List<String> matieres = [];
+        if (data['matieres'] != null) {
+          matieres = List<String>.from(data['matieres']);
+        } else if (data['matieresEnseignees'] != null) {
+          final rawMatieres = data['matieresEnseignees'] as List<dynamic>;
+          matieres = rawMatieres
+              .map((m) => m is String ? m : (m as Map<String, dynamic>)['nom']?.toString() ?? '')
+              .where((m) => m.isNotEmpty)
+              .toList();
+        }
+
+        // Diplôme
+        String diplome = data['diplome'] ?? data['niveauEtudes'] ?? '';
+
+        // Score test
+        int testScore = (data['scoreTest'] ?? data['testScore'] ?? 0).toInt();
+
+        // Disponibilité
+        bool disponible = data['disponible'] ?? data['isDisponible'] ?? true;
+        if (data['statut'] != null && data['statut'] == 'suspendu') {
+          disponible = false;
+        }
+
+        // Ville
+        String ville = data['ville'] ?? '';
+
+        // Age
+        int age = (data['age'] ?? 0).toInt();
+
+        profs.add({
+          'id': doc.id,
+          'nom': nom,
+          'age': age,
+          'note': note,
+          'nbAvis': nbAvis,
+          'nbMissions': nbMissions,
+          'heures': heures,
+          'distance': ville.isNotEmpty ? ville : '—',
+          'disponible': disponible,
+          'matieres': matieres,
+          'diplome': diplome,
+          'testScore': testScore,
+          'ville': ville,
+        });
+      }
+
+      // Tri
+      switch (_sortBy) {
+        case 'Note':
+          profs.sort((a, b) => (b['note'] as double).compareTo(a['note'] as double));
+          break;
+        case 'Expérience':
+          profs.sort((a, b) => (b['nbMissions'] as int).compareTo(a['nbMissions'] as int));
+          break;
+        case 'Test':
+          profs.sort((a, b) => (b['testScore'] as int).compareTo(a['testScore'] as int));
+          break;
+        default: // Distance : profs disponibles d'abord
+          profs.sort((a, b) {
+            if (a['disponible'] == b['disponible']) return 0;
+            return a['disponible'] ? -1 : 1;
+          });
+      }
+
+      return profs;
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // ACTION : Attribuer le professeur
+  // ═══════════════════════════════════════════════════════════════
+
+  Future<void> _handleAttribution(Map<String, dynamic> prof) async {
+    if (_selectedProfId == null) return;
+
+    setState(() => _isLoading = true);
+
+    try {
+      final adminId = FirebaseAuth.instance.currentUser?.uid ?? 'admin';
+      final demandeId = widget.demande['id'];
+
+      // Batch write atomique
+      final batch = _firestore.batch();
+
+      // 1. Créer la mission
+      final missionRef = _firestore.collection('missions').doc();
+      batch.set(missionRef, {
+        'familleId': widget.demande['parentId'] ?? '',
+        'eleveId': widget.demande['eleveId'] ?? '',
+        'eleveNom': widget.demande['eleve'] ?? '',
+        'eleveClasse': widget.demande['classe'] ?? '',
+        'matiere': widget.demande['matiere'] ?? '',
+        'lieu': widget.demande['lieu'] ?? '',
+        'frequence': widget.demande['frequence'] ?? '',
+        'profId': _selectedProfId,
+        'profNom': prof['nom'],
+        'demandeId': demandeId,
+        'tarifHoraire': 0,
+        'nbHeuresRestantes': 0,
+        'totalHeuresDeclared': 0,
+        'totalHeuresValidated': 0,
+        'totalMontantAPayer': 0,
+        'totalMontantVerseProf': 0,
+        'commissionPlateforme': 0,
+        'statut': 'active',
+        'attributionBy': adminId,
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      // 2. Mettre à jour la demande dans 'demandes' avec professeurNom
+      batch.update(_firestore.collection('demandes').doc(demandeId), {
+        'statut': 'attribuee',
+        'professeurId': _selectedProfId,
+        'professeurNom': prof['nom'],
+        'missionId': missionRef.id,
+        'attributedBy': adminId,
+        'attributedAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      // 3. Notifier la famille
+      if ((widget.demande['parentId'] ?? '').isNotEmpty) {
+        batch.set(_firestore.collection('notifications').doc(), {
+          'userId': widget.demande['parentId'],
+          'title': 'Demande acceptée !',
+          'body': 'Un professeur a été attribué pour ${widget.demande['eleve']} : ${prof['nom']}',
+          'type': 'demande_acceptee',
+          'isRead': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      // 4. Notifier le professeur
+      batch.set(_firestore.collection('notifications').doc(), {
+        'userId': _selectedProfId,
+        'title': 'Nouvelle mission !',
+        'body': 'Vous avez été attribué à une mission pour ${widget.demande['eleve']}',
+        'type': 'nouvelle_mission',
+        'missionId': missionRef.id,
+        'isRead': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      await batch.commit();
+
+      setState(() => _isLoading = false);
+
+      if (mounted) {
+        Navigator.pop(context);
+        Navigator.pop(context);
+        SnackBarHelper.showSuccess(
+          context,
+          message: 'Mission attribuée à ${prof['nom']}',
+        );
+      }
+    } catch (e) {
+      setState(() => _isLoading = false);
+      if (mounted) {
+        SnackBarHelper.showError(context, message: 'Erreur : $e');
+      }
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  // BUILD
+  // ═══════════════════════════════════════════════════════════════
 
   @override
   Widget build(BuildContext context) {
@@ -93,98 +237,123 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
           ),
         ),
       ),
-      body: Column(
-        children: [
-          // Infos demande
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+      body: StreamBuilder<List<Map<String, dynamic>>>(
+        stream: _getProfsStream(),
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          final profs = snapshot.data ?? [];
+
+          return Column(
+            children: [
+              // Infos demande — DESIGN IDENTIQUE
+              Container(
+                color: Colors.white,
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: AppColors.primary.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(8),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(Icons.assignment, color: AppColors.primary),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${widget.demande['matiere']} - ${widget.demande['classe']}',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Famille ${widget.demande['famille']} - ${widget.demande['lieu']}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+
+              // Critères de tri — DESIGN IDENTIQUE
+              Container(
+                color: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                child: Row(
+                  children: [
+                    const Text(
+                      'Trier par:',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
                       ),
-                      child: const Icon(Icons.assignment, color: AppColors.primary),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${widget.demande['matiere']} - ${widget.demande['classe']}',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.textPrimary,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Famille ${widget.demande['famille']} - ${widget.demande['lieu']}',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                        ],
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _buildSortChip('Distance', _sortBy == 'Distance'),
+                            _buildSortChip('Note', _sortBy == 'Note'),
+                            _buildSortChip('Expérience', _sortBy == 'Expérience'),
+                            _buildSortChip('Test', _sortBy == 'Test'),
+                          ],
+                        ),
                       ),
                     ),
                   ],
                 ),
-              ],
-            ),
-          ),
-          
-          // Critères de tri
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            child: Row(
-              children: [
-                const Text(
-                  'Trier par:',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        _buildSortChip('Distance', true),
-                        _buildSortChip('Note', false),
-                        _buildSortChip('Expérience', false),
-                        _buildSortChip('Test', false),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          
-          // Liste des profs
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.all(20),
-              itemCount: _profs.length,
-              itemBuilder: (context, index) {
-                return _buildProfCard(_profs[index]);
-              },
-            ),
-          ),
-        ],
+              ),
+
+              // Liste des profs
+              Expanded(
+                child: profs.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(Icons.person_search, size: 64, color: Colors.grey[300]),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Aucun professeur disponible',
+                              style: TextStyle(color: Colors.grey[500], fontSize: 16),
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(20),
+                        itemCount: profs.length,
+                        itemBuilder: (context, index) {
+                          return _buildProfCard(profs[index]);
+                        },
+                      ),
+              ),
+            ],
+          );
+        },
       ),
       bottomNavigationBar: _selectedProfId != null
           ? Container(
@@ -200,25 +369,41 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
                 ],
               ),
               child: SafeArea(
-                child: ElevatedButton(
-                  onPressed: _handleAttribution,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                  ),
-                  child: const Text(
-                    'Attribuer ce professeur',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
+                child: _isLoading
+                    ? const Center(child: CircularProgressIndicator())
+                    : ElevatedButton(
+                        onPressed: () {
+                          // Récupérer le prof sélectionné depuis le stream
+                          _firestore
+                              .collection('professeurs')
+                              .doc(_selectedProfId)
+                              .get()
+                              .then((doc) {
+                            if (doc.exists) {
+                              final data = doc.data()!;
+                              final nom = '${data['nom'] ?? ''} ${data['prenom'] ?? ''}'.trim();
+                              _showConfirmationDialog({'id': doc.id, 'nom': nom});
+                            }
+                          });
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                        ),
+                        child: const Text(
+                          'Attribuer ce professeur',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+                        ),
+                      ),
               ),
             )
           : null,
     );
   }
+
+  // ═══════════════════════════════════════════════════════════════
+  // WIDGETS — DESIGN 100% IDENTIQUE À L'ORIGINAL
+  // ═══════════════════════════════════════════════════════════════
 
   Widget _buildSortChip(String label, bool isSelected) {
     return Container(
@@ -227,28 +412,27 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
         label: Text(label),
         selected: isSelected,
         onSelected: (selected) {
-          // Implémenter le tri
+          if (selected) {
+            setState(() => _sortBy = label);
+          }
         },
         selectedColor: AppColors.primary,
         labelStyle: TextStyle(
           fontSize: 13,
-          color: isSelected ? Colors.white : AppColors.textPrimary,
+          color: isSelected ? Colors.white : AppColors.textSecondary,
+          fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
         ),
       ),
     );
   }
 
   Widget _buildProfCard(Map<String, dynamic> prof) {
-    final bool isSelected = _selectedProfId == prof['id'];
-    final bool isAvailable = prof['disponible'] as bool;
-    
+    final isSelected = _selectedProfId == prof['id'];
+    final isAvailable = prof['disponible'] as bool;
+
     return GestureDetector(
       onTap: isAvailable
-          ? () {
-              setState(() {
-                _selectedProfId = isSelected ? null : prof['id'];
-              });
-            }
+          ? () => setState(() => _selectedProfId = isSelected ? null : prof['id'])
           : null,
       child: Container(
         margin: const EdgeInsets.only(bottom: 16),
@@ -261,8 +445,8 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
           ),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 10,
+              color: Colors.black.withOpacity(0.06),
+              blurRadius: 8,
               offset: const Offset(0, 2),
             ),
           ],
@@ -270,18 +454,28 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(16),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Header
                   Row(
                     children: [
+                      // Avatar avec check si sélectionné
                       Stack(
                         children: [
                           CircleAvatar(
-                            radius: 30,
-                            backgroundColor: AppColors.border,
-                            child: const Icon(Icons.person, size: 30, color: AppColors.textSecondary),
+                            radius: 28,
+                            backgroundColor: AppColors.primary.withOpacity(0.1),
+                            child: Text(
+                              prof['nom'].toString().isNotEmpty
+                                  ? prof['nom'].toString()[0].toUpperCase()
+                                  : '?',
+                              style: const TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.primary,
+                              ),
+                            ),
                           ),
                           if (isSelected)
                             Positioned(
@@ -293,11 +487,7 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
                                   color: AppColors.primary,
                                   shape: BoxShape.circle,
                                 ),
-                                child: const Icon(
-                                  Icons.check,
-                                  size: 16,
-                                  color: Colors.white,
-                                ),
+                                child: const Icon(Icons.check, size: 16, color: Colors.white),
                               ),
                             ),
                         ],
@@ -319,10 +509,11 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
                             Row(
                               children: [
                                 ...List.generate(5, (index) {
+                                  double note = (prof['note'] as double);
                                   return Icon(
-                                    index < prof['note'].floor()
+                                    index < note.floor()
                                         ? Icons.star
-                                        : (index < prof['note']
+                                        : (index < note
                                             ? Icons.star_half
                                             : Icons.star_border),
                                     size: 16,
@@ -360,65 +551,66 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
                         ),
                     ],
                   ),
-                  
+
                   const SizedBox(height: 16),
-                  
+
                   // Stats
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
                       _buildStatItem(prof['nbMissions'].toString(), 'Missions'),
-                      _buildStatItem('${prof['heures']}h', 'Heures'),
-                      _buildStatItem(prof['distance'], 'Distance'),
-                      _buildStatItem('${prof['testScore']}/20', 'Test'),
-                    ],
-                  ),
-                  
-                  const SizedBox(height: 16),
-                  
-                  // Matières
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: (prof['matieres'] as List<String>).map((matiere) {
-                      return Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: AppColors.primary.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(20),
-                        ),
-                        child: Text(
-                          matiere,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  
-                  const SizedBox(height: 12),
-                  
-                  // Diplôme
-                  Row(
-                    children: [
-                      const Icon(Icons.school, size: 16, color: AppColors.textSecondary),
-                      const SizedBox(width: 8),
-                      Text(
-                        prof['diplome'],
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: AppColors.textSecondary,
-                        ),
+                      _buildStatItem('${prof['heures'].toStringAsFixed(0)}h', 'Heures'),
+                      _buildStatItem(prof['distance'], 'Ville'),
+                      _buildStatItem(
+                        prof['testScore'] > 0 ? '${prof['testScore']}/20' : '—',
+                        'Test',
                       ),
                     ],
                   ),
+
+                  const SizedBox(height: 16),
+
+                  // Matières
+                  if ((prof['matieres'] as List).isNotEmpty)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: (prof['matieres'] as List<String>).map((matiere) {
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: AppColors.primary.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            matiere,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+
+                  if (prof['diplome'].toString().isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const Icon(Icons.school, size: 16, color: AppColors.textSecondary),
+                        const SizedBox(width: 8),
+                        Text(
+                          prof['diplome'],
+                          style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
-            
+
             // Actions
             if (isAvailable)
               Container(
@@ -466,35 +658,24 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
         Text(
           value,
           style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-            color: AppColors.textPrimary,
+            fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary,
           ),
         ),
         const SizedBox(height: 2),
         Text(
           label,
-          style: const TextStyle(
-            fontSize: 11,
-            color: AppColors.textSecondary,
-          ),
+          style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
         ),
       ],
     );
   }
 
-  void _handleAttribution() {
-    if (_selectedProfId == null) return;
-    
-    final prof = _profs.firstWhere((p) => p['id'] == _selectedProfId);
-    
+  void _showConfirmationDialog(Map<String, dynamic> prof) {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Confirmer l\'attribution'),
-        content: Text(
-          'Voulez-vous attribuer cette mission à ${prof['nom']} ?',
-        ),
+        content: Text('Voulez-vous attribuer cette mission à ${prof['nom']} ?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -502,16 +683,10 @@ class _AttributionProfScreenState extends State<AttributionProfScreen> {
           ),
           ElevatedButton(
             onPressed: () {
-              Navigator.pop(context); // Ferme le dialog
-              Navigator.pop(context); // Retour à la liste
-              SnackBarHelper.showSuccess(
-                context,
-                message: 'Mission attribuée à ${prof['nom']}',
-              );
+              Navigator.pop(context);
+              _handleAttribution(prof);
             },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-            ),
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
             child: const Text('Confirmer'),
           ),
         ],

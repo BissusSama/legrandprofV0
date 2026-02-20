@@ -303,6 +303,13 @@ class RequestConfirmationScreen extends StatelessWidget {
         ),
       );
 
+      print('📝 Création de la demande:');
+      print('   - parentId: $parentId');
+      print('   - eleveId: $eleveId');
+      print('   - eleveNom: $studentName');
+      print('   - eleveClasse: $eleveClasse');
+      print('   - matiere: $matiere');
+
       // Enregistrer la demande dans Firestore
       await FirebaseFirestore.instance.collection('demandes').add({
         'parentId': parentId,
@@ -321,6 +328,8 @@ class RequestConfirmationScreen extends StatelessWidget {
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      
+      print('✅ Demande créée avec succès');
 
       // Fermer le dialog de chargement
       if (context.mounted) {

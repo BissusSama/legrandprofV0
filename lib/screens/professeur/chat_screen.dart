@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'messages_screen.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -12,51 +14,85 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final TextEditingController _messageController = TextEditingController();
-  late final List<ChatMessage> _messages;
+  final ScrollController _scrollController = ScrollController();
+  late final String _conversationId;
+  late final String _myUid;
 
   @override
   void initState() {
     super.initState();
-    // Messages de démonstration
-    _messages = [
-      ChatMessage(
-        text: 'Bonjour, comment allez-vous ?',
-        isMe: false,
-        timestamp: DateTime.now().subtract(const Duration(minutes: 30)),
-      ),
-      ChatMessage(
-        text: 'Bonjour ! Je vais bien merci. Et vous ?',
-        isMe: true,
-        timestamp: DateTime.now().subtract(const Duration(minutes: 28)),
-      ),
-      ChatMessage(
-        text: 'Très bien également. Je voulais discuter du prochain cours.',
-        isMe: false,
-        timestamp: DateTime.now().subtract(const Duration(minutes: 25)),
-      ),
-    ];
+    _myUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    // L'ID de conversation est déterministe : on trie les deux UIDs
+    // pour que prof→famille et famille→prof donnent le même ID
+    final ids = [_myUid, widget.conversation.id]..sort();
+    _conversationId = ids.join('_');
+    // Marquer comme lu à l'ouverture
+    _markAsRead();
   }
 
   @override
   void dispose() {
     _messageController.dispose();
+    _scrollController.dispose();
     super.dispose();
   }
 
-  void _sendMessage() {
-    if (_messageController.text.trim().isEmpty) return;
+  Future<void> _markAsRead() async {
+    if (_myUid.isEmpty) return;
+    await FirebaseFirestore.instance
+        .collection('conversations')
+        .doc(_conversationId)
+        .set({
+      'participants': [_myUid, widget.conversation.id],
+      'lastReadBy': {_myUid: FieldValue.serverTimestamp()},
+    }, SetOptions(merge: true));
+  }
 
-    setState(() {
-      _messages.add(
-        ChatMessage(
-          text: _messageController.text,
-          isMe: true,
-          timestamp: DateTime.now(),
-        ),
-      );
-    });
+  Future<void> _sendMessage() async {
+    final text = _messageController.text.trim();
+    if (text.isEmpty || _myUid.isEmpty) return;
 
     _messageController.clear();
+
+    final batch = FirebaseFirestore.instance.batch();
+
+    // Créer le message
+    final msgRef = FirebaseFirestore.instance
+        .collection('conversations')
+        .doc(_conversationId)
+        .collection('messages')
+        .doc();
+    batch.set(msgRef, {
+      'text': text,
+      'senderId': _myUid,
+      'timestamp': FieldValue.serverTimestamp(),
+    });
+
+    // Mettre à jour la conversation (dernier message, notification)
+    final convRef = FirebaseFirestore.instance
+        .collection('conversations')
+        .doc(_conversationId);
+    batch.set(convRef, {
+      'participants': [_myUid, widget.conversation.id],
+      'lastMessage': text,
+      'lastMessageAt': FieldValue.serverTimestamp(),
+      'lastSenderId': _myUid,
+      // Marquer comme non lu pour l'autre participant
+      'unreadBy': {widget.conversation.id: true},
+    }, SetOptions(merge: true));
+
+    await batch.commit();
+
+    // Scroller en bas
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   @override
@@ -82,10 +118,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             Text(
               widget.conversation.role,
-              style: TextStyle(
-                color: Colors.grey[600],
-                fontSize: 12,
-              ),
+              style: TextStyle(color: Colors.grey[600], fontSize: 12),
             ),
           ],
         ),
@@ -93,39 +126,76 @@ class _ChatScreenState extends State<ChatScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.phone, color: Color(0xFF6B46C1)),
-            onPressed: () {
-              // Appel téléphonique local
-              // TODO: Implémenter l'appel avec url_launcher
-              // launch('tel:${widget.conversation.phoneNumber}');
-            },
+            onPressed: () {},
             tooltip: 'Appeler',
           ),
         ],
       ),
       body: Column(
         children: [
-          // Zone des messages
+          // ── Zone des messages ──────────────────────────────────────────
           Expanded(
-            child: _messages.isEmpty
-                ? Center(
+            child: StreamBuilder<QuerySnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('conversations')
+                  .doc(_conversationId)
+                  .collection('messages')
+                  .orderBy('timestamp', descending: false)
+                  .snapshots(),
+              builder: (context, snap) {
+                if (snap.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                      child: CircularProgressIndicator(
+                          color: Color(0xFF6B46C1)));
+                }
+
+                final docs = snap.data?.docs ?? [];
+
+                if (docs.isEmpty) {
+                  return Center(
                     child: Text(
                       'Début de la conversation',
-                      style: TextStyle(
-                        color: Colors.grey[500],
-                        fontSize: 14,
-                      ),
+                      style:
+                          TextStyle(color: Colors.grey[500], fontSize: 14),
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: _messages.length,
-                    itemBuilder: (context, index) {
-                      return _buildMessageBubble(_messages[index]);
-                    },
-                  ),
+                  );
+                }
+
+                // Auto-scroll au dernier message
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (_scrollController.hasClients) {
+                    _scrollController.jumpTo(
+                        _scrollController.position.maxScrollExtent);
+                  }
+                });
+
+                return ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.all(16),
+                  itemCount: docs.length,
+                  itemBuilder: (context, index) {
+                    final data =
+                        docs[index].data() as Map<String, dynamic>;
+                    final isMe = data['senderId'] == _myUid;
+                    final ts = data['timestamp'] as Timestamp?;
+                    final date = ts?.toDate() ?? DateTime.now();
+                    final hour =
+                        date.hour.toString().padLeft(2, '0');
+                    final minute =
+                        date.minute.toString().padLeft(2, '0');
+
+                    return _buildMessageBubble(
+                      text: data['text'] ?? '',
+                      isMe: isMe,
+                      timeString: '$hour:$minute',
+                    );
+                  },
+                );
+              },
+            ),
           ),
 
-          // Zone de saisie
+          // ── Zone de saisie (identique à l'original) ──────────────────
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
@@ -152,6 +222,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     minLines: 1,
                     keyboardType: TextInputType.multiline,
                     textInputAction: TextInputAction.newline,
+                    onSubmitted: (_) => _sendMessage(),
                     decoration: InputDecoration(
                       hintText: 'Écrire un message...',
                       hintStyle: TextStyle(color: Colors.grey[400]),
@@ -162,12 +233,9 @@ class _ChatScreenState extends State<ChatScreen> {
                         borderSide: BorderSide.none,
                       ),
                       contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 12,
-                      ),
-                      constraints: const BoxConstraints(
-                        maxHeight: 120, // Environ 5 lignes (24px par ligne)
-                      ),
+                          horizontal: 20, vertical: 12),
+                      constraints:
+                          const BoxConstraints(maxHeight: 120),
                     ),
                   ),
                 ),
@@ -180,7 +248,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     shape: BoxShape.circle,
                   ),
                   child: IconButton(
-                    icon: const Icon(Icons.send, color: Colors.white, size: 20),
+                    icon: const Icon(Icons.send,
+                        color: Colors.white, size: 20),
                     onPressed: _sendMessage,
                   ),
                 ),
@@ -192,60 +261,59 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  Widget _buildMessageBubble(ChatMessage message) {
-    // Formater l'heure
-    final hour = message.timestamp.hour.toString().padLeft(2, '0');
-    final minute = message.timestamp.minute.toString().padLeft(2, '0');
-    final timeString = '$hour:$minute';
-    
-    // Nom de l'expéditeur
-    final senderName = message.isMe ? 'Vous' : widget.conversation.name;
-    
+  Widget _buildMessageBubble({
+    required String text,
+    required bool isMe,
+    required String timeString,
+  }) {
+    final senderName = isMe ? 'Vous' : widget.conversation.name;
+
     return Align(
-      alignment: message.isMe ? Alignment.centerRight : Alignment.centerLeft,
+      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: Column(
-        crossAxisAlignment: message.isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        crossAxisAlignment:
+            isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
           Container(
             margin: const EdgeInsets.only(bottom: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(context).size.width * 0.7,
-            ),
+                maxWidth: MediaQuery.of(context).size.width * 0.7),
             decoration: BoxDecoration(
-              color: message.isMe ? const Color(0xFF6B46C1) : Colors.white,
+              color: isMe ? const Color(0xFF6B46C1) : Colors.white,
               borderRadius: BorderRadius.only(
                 topLeft: const Radius.circular(25),
                 topRight: const Radius.circular(25),
-                bottomLeft: message.isMe ? const Radius.circular(25) : const Radius.circular(0),
-                bottomRight: message.isMe ? const Radius.circular(0) : const Radius.circular(25),
+                bottomLeft: isMe
+                    ? const Radius.circular(25)
+                    : const Radius.circular(0),
+                bottomRight: isMe
+                    ? const Radius.circular(0)
+                    : const Radius.circular(25),
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
-                  blurRadius: 5,
-                  offset: const Offset(0, 2),
-                ),
+                    color: Colors.black.withOpacity(0.05),
+                    blurRadius: 5,
+                    offset: const Offset(0, 2))
               ],
             ),
             child: Text(
-              message.text,
+              text,
               style: TextStyle(
-                color: message.isMe ? Colors.white : Colors.black,
-                fontSize: 14,
-              ),
+                  color: isMe ? Colors.white : Colors.black,
+                  fontSize: 14),
             ),
           ),
-          // Nom et heure en dessous de la bulle
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Text(
               '$senderName • $timeString',
               style: TextStyle(
-                color: Colors.grey[600],
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-              ),
+                  color: Colors.grey[600],
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500),
             ),
           ),
           const SizedBox(height: 12),
@@ -255,6 +323,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
+// Modèle conservé pour compatibilité
 class ChatMessage {
   final String text;
   final bool isMe;

@@ -1,6 +1,8 @@
-// 📍 lib/screens/professeur/propositions_screen.dart
+// lib/screens/professeur/propositions_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../utils/app_colors.dart';
 import 'proposition_detail_screen.dart';
 
@@ -9,58 +11,14 @@ class PropositionsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<Proposition> propositions = [
-      Proposition(
-        id: '1',
-        lieu: 'Biyem-assi Lac, Yaoundé',
-        matieres: 'Mathématiques',
-        classe: 'Terminale C',
-        dateDebut: '13 octobre 2025',
-        status: PropositionStatus.nouvelle,
-        disponible: true,
-        ratePerHour: 1800,
-      ),
-      Proposition(
-        id: '2',
-        lieu: 'Fokou Mendong, Yaoundé',
-        matieres: 'Physiques',
-        classe: '1ère D',
-        dateDebut: '8 octobre 2025',
-        status: PropositionStatus.nouvelle,
-        disponible: true,
-        ratePerHour: 2000,
-      ),
-      Proposition(
-        id: '3',
-        lieu: 'Carrefour Acacia, Yaoundé',
-        matieres: 'Mathématiques',
-        classe: '2nde C',
-        dateDebut: '31 septembre 2025',
-        status: PropositionStatus.interesse,
-        disponible: false,
-        ratePerHour: 1500,
-      ),
-      Proposition(
-        id: '4',
-        lieu: 'Obili, Yaoundé',
-        matieres: 'Chimie',
-        classe: '3ème',
-        dateDebut: '2 octobre 2025',
-        status: PropositionStatus.ignoree,
-        disponible: false,
-        ratePerHour: 1300,
-      ),
-    ];
+    final uid = FirebaseAuth.instance.currentUser?.uid;
 
     return Scaffold(
       backgroundColor: const Color(0xFFE8E5F5),
       appBar: AppBar(
         title: const Text(
           'Propositions de cours',
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.bold,
-          ),
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
         ),
         centerTitle: true,
         backgroundColor: const Color(0xFFE8E5F5),
@@ -71,30 +29,98 @@ class PropositionsScreen extends StatelessWidget {
           onPressed: () => Navigator.pop(context),
         ),
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: ListView.builder(
-          itemCount: propositions.length,
-          itemBuilder: (context, index) {
-            final prop = propositions[index];
-            return _buildPropositionCard(context, prop);
-          },
-        ),
-      ),
+      body: uid == null
+          ? const Center(child: Text('Non connecté'))
+          : StreamBuilder<QuerySnapshot>(
+              stream: FirebaseFirestore.instance
+                  .collection('demandes')
+                  .orderBy('createdAt', descending: true)
+                  .snapshots(),
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                      child: CircularProgressIndicator(
+                          color: Color(0xFF6B4CE6)));
+                }
+                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                  return const Center(
+                    child: Text(
+                      'Aucune proposition pour le moment',
+                      style: TextStyle(fontSize: 16, color: Colors.grey),
+                    ),
+                  );
+                }
+                final docs = snapshot.data!.docs;
+                return Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: ListView.builder(
+                    itemCount: docs.length,
+                    itemBuilder: (context, index) {
+                      final doc = docs[index];
+                      final data = doc.data() as Map<String, dynamic>;
+                      return _PropositionCard(
+                          docId: doc.id, data: data, uid: uid);
+                    },
+                  ),
+                );
+              },
+            ),
     );
   }
+}
 
-  Widget _buildPropositionCard(BuildContext context, Proposition prop) {
+class _PropositionCard extends StatelessWidget {
+  final String docId;
+  final Map<String, dynamic> data;
+  final String uid;
+
+  const _PropositionCard(
+      {required this.docId, required this.data, required this.uid});
+
+  @override
+  Widget build(BuildContext context) {
+    final lieu = data['lieu'] ?? data['quartier'] ?? '—';
+    final matieres = data['matiere'] ?? data['matieres'] ?? '—';
+    final classe = data['niveau'] ?? data['classe'] ?? '—';
+    final tarifMax = data['tarifMax'] ?? data['ratePerHour'] ?? 0;
+
+    // Date de début
+    String dateDebut = data['dateDebut'] ?? '';
+    if (dateDebut.isEmpty) {
+      final ts = data['createdAt'] as Timestamp?;
+      if (ts != null) {
+        final d = ts.toDate();
+        const moisNoms = [
+          'janvier', 'février', 'mars', 'avril', 'mai', 'juin',
+          'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'
+        ];
+        dateDebut = '${d.day} ${moisNoms[d.month - 1]} ${d.year}';
+      }
+    }
+
+    // Statut selon si le prof a déjà postulé
+    final postulants = List<String>.from(data['postulants'] ?? []);
+    PropositionStatus status;
+    if (postulants.contains(uid)) {
+      status = PropositionStatus.interesse;
+    } else {
+      final ts = data['createdAt'] as Timestamp?;
+      final isNew = ts != null &&
+          DateTime.now().difference(ts.toDate()).inDays <= 7;
+      status =
+          isNew ? PropositionStatus.nouvelle : PropositionStatus.ignoree;
+    }
+
     return GestureDetector(
       onTap: () {
         Navigator.push(
           context,
           MaterialPageRoute(
             builder: (context) => PropositionDetailScreen(
-              lieu: prop.lieu,
-              matieres: prop.matieres,
-              classe: prop.classe,
-              dateDebut: prop.dateDebut,
+              lieu: lieu,
+              matieres: matieres,
+              classe: classe,
+              dateDebut: dateDebut,
             ),
           ),
         );
@@ -107,10 +133,9 @@ class PropositionsScreen extends StatelessWidget {
           borderRadius: BorderRadius.circular(25),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
+                color: Colors.black.withOpacity(0.05),
+                blurRadius: 10,
+                offset: const Offset(0, 2)),
           ],
         ),
         child: Stack(
@@ -121,48 +146,30 @@ class PropositionsScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      RichText(
-                        text: TextSpan(
-                          children: [
-                            TextSpan(
-                              text: prop.lieu,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      Text(lieu,
+                          style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.black)),
                       const SizedBox(height: 4),
-                      Text(
-                        prop.matieres,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: Color(0xFF6B46C1),
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
+                      Text(matieres,
+                          style: const TextStyle(
+                              fontSize: 14,
+                              color: Color(0xFF6B46C1),
+                              fontWeight: FontWeight.w500)),
                       const SizedBox(height: 4),
-                      Text(
-                        prop.classe,
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey[600],
-                        ),
-                      ),
+                      Text(classe,
+                          style: TextStyle(
+                              fontSize: 14, color: Colors.grey[600])),
                       const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          const Icon(Icons.calendar_today, size: 14, color: Colors.grey),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Début souhaité : ${prop.dateDebut}',
-                            style: const TextStyle(fontSize: 12, color: Colors.grey),
-                          ),
-                        ],
-                      ),
+                      Row(children: [
+                        const Icon(Icons.calendar_today,
+                            size: 14, color: Colors.grey),
+                        const SizedBox(width: 6),
+                        Text('Début souhaité : $dateDebut',
+                            style: const TextStyle(
+                                fontSize: 12, color: Colors.grey)),
+                      ]),
                     ],
                   ),
                 ),
@@ -175,29 +182,23 @@ class PropositionsScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: _getStatusColor(prop.status),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      _getStatusText(prop.status),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: _getStatusTextColor(prop.status),
-                      ),
-                    ),
+                        color: _getStatusColor(status),
+                        borderRadius: BorderRadius.circular(12)),
+                    child: Text(_getStatusText(status),
+                        style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: _getStatusTextColor(status))),
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    '${prop.ratePerHour}F/h',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.primaryPurple,
-                    ),
-                  ),
+                  Text('${tarifMax}F/h',
+                      style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.primaryPurple)),
                 ],
               ),
             ),
@@ -207,8 +208,8 @@ class PropositionsScreen extends StatelessWidget {
     );
   }
 
-  Color _getStatusColor(PropositionStatus status) {
-    switch (status) {
+  Color _getStatusColor(PropositionStatus s) {
+    switch (s) {
       case PropositionStatus.nouvelle:
         return const Color(0xFFEDE9FE);
       case PropositionStatus.interesse:
@@ -218,8 +219,8 @@ class PropositionsScreen extends StatelessWidget {
     }
   }
 
-  Color _getStatusTextColor(PropositionStatus status) {
-    switch (status) {
+  Color _getStatusTextColor(PropositionStatus s) {
+    switch (s) {
       case PropositionStatus.nouvelle:
         return AppColors.primaryPurple;
       case PropositionStatus.interesse:
@@ -229,8 +230,8 @@ class PropositionsScreen extends StatelessWidget {
     }
   }
 
-  String _getStatusText(PropositionStatus status) {
-    switch (status) {
+  String _getStatusText(PropositionStatus s) {
+    switch (s) {
       case PropositionStatus.nouvelle:
         return 'Nouvelle';
       case PropositionStatus.interesse:
@@ -241,6 +242,7 @@ class PropositionsScreen extends StatelessWidget {
   }
 }
 
+// ── Modèles (identiques à l'original) ────────────────────────────────────────
 enum PropositionStatus { nouvelle, interesse, ignoree }
 
 class Proposition {

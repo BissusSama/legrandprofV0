@@ -1,6 +1,8 @@
 // 📍 Emplacement : lib/screens/admin/admin_login_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../utils/app_theme.dart';
 import 'admin_dashboard_improved_screen.dart';
 
@@ -13,40 +15,18 @@ class AdminLoginScreen extends StatefulWidget {
 
 class _AdminLoginScreenState extends State<AdminLoginScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _usernameController = TextEditingController();
+  final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _isLoading = false;
   bool _obscurePassword = true;
   String? _errorMessage;
 
-  // Liste des administrateurs (à remplacer par Firebase Auth)
-  final List<Map<String, dynamic>> _admins = [
-    {
-      'username': 'superadmin',
-      'password': 'admin123',
-      'name': 'Carmen',
-      'role': 'Administrateur',
-      'isSuperAdmin': true,
-    },
-    {
-      'username': 'carmen',
-      'password': 'carmen123',
-      'name': 'Carmen',
-      'role': 'Administrateur',
-      'isSuperAdmin': false,
-    },
-    {
-      'username': 'admin2',
-      'password': 'admin456',
-      'name': 'Admin 2',
-      'role': 'Administrateur',
-      'isSuperAdmin': false,
-    },
-  ];
+  final FirebaseAuth _auth = FirebaseAuth.instance;
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
 
   @override
   void dispose() {
-    _usernameController.dispose();
+    _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
@@ -61,37 +41,82 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
       _errorMessage = null;
     });
 
-    // Simuler un délai réseau
-    await Future.delayed(const Duration(seconds: 1));
-
-    // Vérifier les identifiants
-    final admin = _admins.firstWhere(
-      (a) =>
-          a['username'] == _usernameController.text &&
-          a['password'] == _passwordController.text,
-      orElse: () => {},
-    );
-
-    setState(() {
-      _isLoading = false;
-    });
-
-    if (admin.isNotEmpty) {
-      // Connexion réussie
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(
-          builder: (context) => AdminDashboardImprovedScreen(
-            adminName: admin['name'],
-            adminRole: admin['role'],
-            isSuperAdmin: admin['isSuperAdmin'],
-          ),
-        ),
+    try {
+      // 1. Connexion Firebase Auth
+      UserCredential userCredential = await _auth.signInWithEmailAndPassword(
+        email: _emailController.text.trim(),
+        password: _passwordController.text,
       );
-    } else {
-      // Identifiants incorrects
+
+      // 2. Vérifier que c'est bien un admin
+      DocumentSnapshot userDoc = await _firestore
+          .collection('users')
+          .doc(userCredential.user!.uid)
+          .get();
+
+      if (!userDoc.exists) {
+        // L'utilisateur n'existe pas dans Firestore
+        await _auth.signOut();
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Accès refusé : compte non reconnu';
+        });
+        return;
+      }
+
+      Map<String, dynamic> userData = userDoc.data() as Map<String, dynamic>;
+      String role = userData['role'] ?? '';
+
+      // 3. Vérifier le rôle admin
+      if (role != 'admin' && role != 'superadmin') {
+        await _auth.signOut();
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Accès refusé : vous n\'êtes pas administrateur';
+        });
+        return;
+      }
+
+      // 4. Connexion réussie - Rediriger vers le dashboard
+      if (mounted) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (context) => AdminDashboardImprovedScreen(
+              adminName: '${userData['prenom'] ?? ''} ${userData['nom'] ?? ''}'.trim(),
+              adminRole: role == 'superadmin' ? 'Super Administrateur' : 'Administrateur',
+              isSuperAdmin: role == 'superadmin',
+            ),
+          ),
+        );
+      }
+    } on FirebaseAuthException catch (e) {
       setState(() {
-        _errorMessage = 'Identifiants incorrects';
+        _isLoading = false;
+        switch (e.code) {
+          case 'user-not-found':
+            _errorMessage = 'Aucun compte trouvé avec cet email';
+            break;
+          case 'wrong-password':
+            _errorMessage = 'Mot de passe incorrect';
+            break;
+          case 'invalid-email':
+            _errorMessage = 'Email invalide';
+            break;
+          case 'user-disabled':
+            _errorMessage = 'Ce compte a été désactivé';
+            break;
+          case 'invalid-credential':
+            _errorMessage = 'Email ou mot de passe incorrect';
+            break;
+          default:
+            _errorMessage = 'Erreur de connexion : ${e.message}';
+        }
+      });
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Erreur inattendue : $e';
       });
     }
   }
@@ -154,13 +179,14 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                     ),
                     const SizedBox(height: 32),
 
-                    // Champ Nom d'utilisateur
+                    // Champ Email
                     TextFormField(
-                      controller: _usernameController,
+                      controller: _emailController,
+                      keyboardType: TextInputType.emailAddress,
                       decoration: InputDecoration(
-                        labelText: 'Nom d\'utilisateur',
-                        hintText: 'Entrez votre nom d\'utilisateur',
-                        prefixIcon: const Icon(Icons.person_outline),
+                        labelText: 'Email',
+                        hintText: 'superadmin@legrandprof.com',
+                        prefixIcon: const Icon(Icons.email_outlined),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -169,7 +195,10 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                       ),
                       validator: (value) {
                         if (value == null || value.isEmpty) {
-                          return 'Veuillez entrer votre nom d\'utilisateur';
+                          return 'Veuillez entrer votre email';
+                        }
+                        if (!value.contains('@')) {
+                          return 'Email invalide';
                         }
                         return null;
                       },
@@ -292,7 +321,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
 
                     const SizedBox(height: 32),
 
-                    // Info de démo
+                    // Info de connexion
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
@@ -304,9 +333,9 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
+                        children: const [
                           Row(
-                            children: const [
+                            children: [
                               Icon(
                                 Icons.info_outline,
                                 color: AppColors.info,
@@ -314,7 +343,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                               ),
                               SizedBox(width: 8),
                               Text(
-                                'Comptes de démonstration',
+                                'Connexion sécurisée',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w600,
                                   color: AppColors.info,
@@ -323,10 +352,15 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 12),
-                          _buildDemoAccount('superadmin', 'admin123', 'Super Admin'),
-                          const SizedBox(height: 8),
-                          _buildDemoAccount('carmen', 'carmen123', 'Admin Carmen'),
+                          SizedBox(height: 12),
+                          Text(
+                            'Utilisez votre email administrateur pour vous connecter.\nSeuls les comptes validés peuvent accéder à cette interface.',
+                            style: TextStyle(
+                              color: AppColors.textLight,
+                              fontSize: 12,
+                              height: 1.4,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -337,39 +371,6 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildDemoAccount(String username, String password, String label) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(
-            fontWeight: FontWeight.w600,
-            color: AppColors.textDark,
-            fontSize: 13,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Utilisateur: $username',
-          style: const TextStyle(
-            color: AppColors.textLight,
-            fontSize: 12,
-            fontFamily: 'monospace',
-          ),
-        ),
-        Text(
-          'Mot de passe: $password',
-          style: const TextStyle(
-            color: AppColors.textLight,
-            fontSize: 12,
-            fontFamily: 'monospace',
-          ),
-        ),
-      ],
     );
   }
 }

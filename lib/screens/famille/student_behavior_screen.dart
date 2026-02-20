@@ -10,6 +10,8 @@ class StudentBehaviorScreen extends StatefulWidget {
   final String studentClass;
   final String subject;
   final List<MatiereSelection>? selectedSubjects;
+  final String? eleveId; // ✅ Ajout de l'eleveId
+  final int? eleveAge; // ✅ Ajout de l'eleveAge
 
   const StudentBehaviorScreen({
     Key? key,
@@ -17,6 +19,8 @@ class StudentBehaviorScreen extends StatefulWidget {
     required this.studentClass,
     required this.subject,
     this.selectedSubjects,
+    this.eleveId, // ✅ Paramètre optionnel
+    this.eleveAge, // ✅ Paramètre optionnel
   }) : super(key: key);
 
   @override
@@ -380,6 +384,8 @@ class _StudentBehaviorScreenState extends State<StudentBehaviorScreen> {
                             builder: (context) => AvailabilitySelectionScreen(
                               studentName: widget.studentName,
                               nombreMatieres: widget.selectedSubjects?.length ?? 1,
+                              eleveId: widget.eleveId, // ✅ Transmettre l'eleveId
+                              eleveClasse: widget.studentClass, // ✅ Transmettre la classe
                             ),
                           ),
                         );
@@ -460,11 +466,15 @@ class _StudentBehaviorScreenState extends State<StudentBehaviorScreen> {
 class AvailabilitySelectionScreen extends StatefulWidget {
   final String studentName;
   final int nombreMatieres;
+  final String? eleveId; // ✅ Ajout de l'eleveId
+  final String? eleveClasse; // ✅ Ajout de la classe
 
   const AvailabilitySelectionScreen({
     Key? key,
     required this.studentName,
     this.nombreMatieres = 1,
+    this.eleveId, // ✅ Paramètre optionnel
+    this.eleveClasse, // ✅ Paramètre optionnel
   }) : super(key: key);
 
   @override
@@ -549,6 +559,8 @@ class _AvailabilitySelectionScreenState
                             builder: (context) => RequestConfirmationScreen(
                               parentName: 'Carmen',
                               studentName: widget.studentName,
+                              eleveId: widget.eleveId, // ✅ Transmettre l'eleveId
+                              eleveClasse: widget.eleveClasse, // ✅ Transmettre la classe
                             ),
                           ),
                         );
@@ -1008,12 +1020,14 @@ class RequestConfirmationScreen extends StatelessWidget {
       );
 
       // Enregistrer la demande dans Firestore
+      print('📝 Création de la demande avec eleveId: $eleveId');
+      
       await FirebaseFirestore.instance.collection('demandes').add({
         'parentId': userId,
-        'eleveId': eleveId ?? '',
-        'eleveNom': studentName,
-        'eleveClasse': eleveClasse ?? '',
-        'matiere': matiere ?? '',
+        'eleveId': eleveId ?? '', // ✅ Utiliser eleveId directement (pas widget.)
+        'eleveNom': studentName, // ✅ Utiliser studentName directement
+        'eleveClasse': eleveClasse ?? '', // ✅ Utiliser eleveClasse directement
+        'matiere': matiere ?? '', // ✅ Utiliser matiere directement
         'professeurNom': 'Prof. En sélection',
         'professeurId': '',
         'montant': montant ?? 0,
@@ -1025,6 +1039,8 @@ class RequestConfirmationScreen extends StatelessWidget {
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       });
+      
+      print('✅ Demande créée avec succès pour eleveId: $eleveId');
 
       // Fermer le dialog de chargement
       if (context.mounted) {

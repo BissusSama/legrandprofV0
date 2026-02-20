@@ -353,3 +353,113 @@ class VirementProfModel {
     };
   }
 }
+
+// Modèle Wallet
+class WalletModel {
+  final String walletId;
+  final String familleId;
+  final double solde;
+  final DateTime lastUpdate;
+  final DateTime createdAt;
+
+  WalletModel({
+    required this.walletId,
+    required this.familleId,
+    required this.solde,
+    required this.lastUpdate,
+    required this.createdAt,
+  });
+
+  factory WalletModel.fromFirestore(DocumentSnapshot doc) {
+    Map data = doc.data() as Map<String, dynamic>;
+    return WalletModel(
+      walletId: doc.id,
+      familleId: data['familleId'] ?? '',
+      solde: (data['solde'] ?? 0).toDouble(),
+      lastUpdate: (data['lastUpdate'] as Timestamp).toDate(),
+      createdAt: (data['createdAt'] as Timestamp).toDate(),
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'familleId': familleId,
+      'solde': solde,
+      'lastUpdate': Timestamp.fromDate(lastUpdate),
+      'createdAt': Timestamp.fromDate(createdAt),
+    };
+  }
+}
+
+// Modèle Recharge (Demande de recharge)
+class RechargeModel {
+  final String rechargeId;
+  final String familleId;
+  final double montant;
+  final String moyenPaiement; // orange_money, mtn_momo
+  final String numeroTelephone;
+  final String? referenceTransaction;
+  final String? captureEcran; // URL de la capture
+  final String statut; // pending, approved, rejected
+  final DateTime dateRecharge;
+  final DateTime? dateValidation;
+  final String? validePar; // ID de l'admin qui a validé
+  final String? commentaire; // Raison du rejet
+  final DateTime createdAt;
+
+  RechargeModel({
+    required this.rechargeId,
+    required this.familleId,
+    required this.montant,
+    required this.moyenPaiement,
+    required this.numeroTelephone,
+    this.referenceTransaction,
+    this.captureEcran,
+    required this.statut,
+    required this.dateRecharge,
+    this.dateValidation,
+    this.validePar,
+    this.commentaire,
+    required this.createdAt,
+  });
+
+  factory RechargeModel.fromFirestore(DocumentSnapshot doc) {
+    Map data = doc.data() as Map<String, dynamic>;
+    return RechargeModel(
+      rechargeId: doc.id,
+      familleId: data['familleId'] ?? '',
+      montant: (data['montant'] ?? 0).toDouble(),
+      moyenPaiement: data['moyenPaiement'] ?? '',
+      numeroTelephone: data['numeroTelephone'] ?? '',
+      referenceTransaction: data['referenceTransaction'],
+      captureEcran: data['captureEcran'],
+      statut: data['statut'] ?? 'pending',
+      dateRecharge: (data['dateRecharge'] as Timestamp).toDate(),
+      dateValidation: data['dateValidation'] != null
+          ? (data['dateValidation'] as Timestamp).toDate()
+          : null,
+      validePar: data['validePar'],
+      commentaire: data['commentaire'],
+      createdAt: (data['createdAt'] as Timestamp).toDate(),
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'familleId': familleId,
+      'montant': montant,
+      'moyenPaiement': moyenPaiement,
+      'numeroTelephone': numeroTelephone,
+      'referenceTransaction': referenceTransaction,
+      'captureEcran': captureEcran,
+      'statut': statut,
+      'dateRecharge': Timestamp.fromDate(dateRecharge),
+      'dateValidation': dateValidation != null
+          ? Timestamp.fromDate(dateValidation!)
+          : null,
+      'validePar': validePar,
+      'commentaire': commentaire,
+      'createdAt': Timestamp.fromDate(createdAt),
+    };
+  }
+}

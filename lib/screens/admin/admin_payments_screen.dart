@@ -1,7 +1,9 @@
 // 📍 Emplacement : lib/screens/admin/admin_payments_screen.dart
-// Page Suivi des finances (Paiements)
+// Page Suivi des finances (Paiements) - Design ORIGINAL avec données RÉELLES
 
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import '../../utils/app_theme.dart';
 import '../../widgets/period_selection_bottom_sheet.dart';
 import '../../widgets/financial_info_bottom_sheet.dart';
@@ -17,6 +19,7 @@ class AdminPaymentsScreen extends StatefulWidget {
 
 class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
   final PageController _pageController = PageController();
+  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   int _currentPage = 0;
   bool _showBottomSummary = false;
   String _selectedPeriod = 'Ce mois';
@@ -27,396 +30,322 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
 
-  // Données de résumé financier par période
-  Map<String, List<FinancialSummary>> get _financialDataByPeriod => {
-    'Aujourd\'hui': [
-      FinancialSummary(
-        titre: 'Total versements',
-        sousTitre: 'Familles',
-        montant: 150000,
-        detail1: '125 Heures achetées',
-        detail2: 'CMH : 1200 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Versements consommés',
-        sousTitre: 'Familles',
-        montant: 120000,
-        detail1: '100 Heures consommées',
-        detail2: 'CMH : 1200 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total dû',
-        sousTitre: 'Professeurs',
-        montant: 100000,
-        detail1: '100 Heures validées',
-        detail2: 'CMH : 1000 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total virements',
-        sousTitre: 'Professeurs',
-        montant: 85000,
-        detail1: '42 Virements',
-        detail2: 'MMV : 2024 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Marge brute',
-        sousTitre: 'Commissions',
-        montant: 20000,
-        detail1: 'TM : 16,7%',
-        detail2: 'MMH : 160 F/H',
-      ),
-    ],
-    'Cette semaine': [
-      FinancialSummary(
-        titre: 'Total versements',
-        sousTitre: 'Familles',
-        montant: 850000,
-        detail1: '680 Heures achetées',
-        detail2: 'CMH : 1250 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Versements consommés',
-        sousTitre: 'Familles',
-        montant: 650000,
-        detail1: '520 Heures consommées',
-        detail2: 'CMH : 1250 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total dû',
-        sousTitre: 'Professeurs',
-        montant: 540000,
-        detail1: '520 Heures validées',
-        detail2: 'CMH : 1038 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total virements',
-        sousTitre: 'Professeurs',
-        montant: 460000,
-        detail1: '210 Virements',
-        detail2: 'MMV : 2190 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Marge brute',
-        sousTitre: 'Commissions',
-        montant: 110000,
-        detail1: 'TM : 16,9%',
-        detail2: 'MMH : 162 F/H',
-      ),
-    ],
-    'Ce mois': [
-      FinancialSummary(
-        titre: 'Total versements',
-        sousTitre: 'Familles',
-        montant: 3522800,
-        detail1: '2743 Heures achetées',
-        detail2: 'CMH : 1871 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Versements consommés',
-        sousTitre: 'Familles',
-        montant: 2627710,
-        detail1: '1842 Heures consommées',
-        detail2: 'CMH : 1839 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total dû',
-        sousTitre: 'Professeurs',
-        montant: 2172880,
-        detail1: '1842 Heures validées',
-        detail2: 'CMH : 1763 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total virements',
-        sousTitre: 'Professeurs',
-        montant: 1869550,
-        detail1: '822 Virements',
-        detail2: 'MMV : 1744 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Marge brute',
-        sousTitre: 'Commissions',
-        montant: 454830,
-        detail1: 'TM : 17,2%',
-        detail2: 'MMH : 183 F/H',
-      ),
-    ],
-    'Le mois dernier': [
-      FinancialSummary(
-        titre: 'Total versements',
-        sousTitre: 'Familles',
-        montant: 2980000,
-        detail1: '2350 Heures achetées',
-        detail2: 'CMH : 1268 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Versements consommés',
-        sousTitre: 'Familles',
-        montant: 2250000,
-        detail1: '1580 Heures consommées',
-        detail2: 'CMH : 1424 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total dû',
-        sousTitre: 'Professeurs',
-        montant: 1850000,
-        detail1: '1580 Heures validées',
-        detail2: 'CMH : 1171 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total virements',
-        sousTitre: 'Professeurs',
-        montant: 1600000,
-        detail1: '720 Virements',
-        detail2: 'MMV : 2222 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Marge brute',
-        sousTitre: 'Commissions',
-        montant: 400000,
-        detail1: 'TM : 17,8%',
-        detail2: 'MMH : 253 F/H',
-      ),
-    ],
-    'Ce trimestre': [
-      FinancialSummary(
-        titre: 'Total versements',
-        sousTitre: 'Familles',
-        montant: 10500000,
-        detail1: '8200 Heures achetées',
-        detail2: 'CMH : 1280 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Versements consommés',
-        sousTitre: 'Familles',
-        montant: 7900000,
-        detail1: '5500 Heures consommées',
-        detail2: 'CMH : 1436 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total dû',
-        sousTitre: 'Professeurs',
-        montant: 6500000,
-        detail1: '5500 Heures validées',
-        detail2: 'CMH : 1182 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total virements',
-        sousTitre: 'Professeurs',
-        montant: 5600000,
-        detail1: '2400 Virements',
-        detail2: 'MMV : 2333 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Marge brute',
-        sousTitre: 'Commissions',
-        montant: 1400000,
-        detail1: 'TM : 17,7%',
-        detail2: 'MMH : 255 F/H',
-      ),
-    ],
-    'Ce semestre': [
-      FinancialSummary(
-        titre: 'Total versements',
-        sousTitre: 'Familles',
-        montant: 21000000,
-        detail1: '16500 Heures achetées',
-        detail2: 'CMH : 1273 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Versements consommés',
-        sousTitre: 'Familles',
-        montant: 15800000,
-        detail1: '11000 Heures consommées',
-        detail2: 'CMH : 1436 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total dû',
-        sousTitre: 'Professeurs',
-        montant: 13000000,
-        detail1: '11000 Heures validées',
-        detail2: 'CMH : 1182 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total virements',
-        sousTitre: 'Professeurs',
-        montant: 11200000,
-        detail1: '4800 Virements',
-        detail2: 'MMV : 2333 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Marge brute',
-        sousTitre: 'Commissions',
-        montant: 2800000,
-        detail1: 'TM : 17,7%',
-        detail2: 'MMH : 255 F/H',
-      ),
-    ],
-    'Cette année': [
-      FinancialSummary(
-        titre: 'Total versements',
-        sousTitre: 'Familles',
-        montant: 42270000,
-        detail1: '33000 Heures achetées',
-        detail2: 'CMH : 1281 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Versements consommés',
-        sousTitre: 'Familles',
-        montant: 31800000,
-        detail1: '22000 Heures consommées',
-        detail2: 'CMH : 1445 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total dû',
-        sousTitre: 'Professeurs',
-        montant: 26000000,
-        detail1: '22000 Heures validées',
-        detail2: 'CMH : 1182 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total virements',
-        sousTitre: 'Professeurs',
-        montant: 22400000,
-        detail1: '9600 Virements',
-        detail2: 'MMV : 2333 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Marge brute',
-        sousTitre: 'Commissions',
-        montant: 5600000,
-        detail1: 'TM : 17,6%',
-        detail2: 'MMH : 255 F/H',
-      ),
-    ],
-    'Année dernière': [
-      FinancialSummary(
-        titre: 'Total versements',
-        sousTitre: 'Familles',
-        montant: 38500000,
-        detail1: '30000 Heures achetées',
-        detail2: 'CMH : 1283 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Versements consommés',
-        sousTitre: 'Familles',
-        montant: 29000000,
-        detail1: '20000 Heures consommées',
-        detail2: 'CMH : 1450 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total dû',
-        sousTitre: 'Professeurs',
-        montant: 23600000,
-        detail1: '20000 Heures validées',
-        detail2: 'CMH : 1180 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Total virements',
-        sousTitre: 'Professeurs',
-        montant: 20400000,
-        detail1: '8800 Virements',
-        detail2: 'MMV : 2318 F/H',
-      ),
-      FinancialSummary(
-        titre: 'Marge brute',
-        sousTitre: 'Commissions',
-        montant: 5400000,
-        detail1: 'TM : 18,6%',
-        detail2: 'MMH : 270 F/H',
-      ),
-    ],
-  };
+  // Données financières par période (calculées en temps réel)
+  List<FinancialSummary> _financialData = [];
+  bool _isLoadingFinancialData = false;
 
-  List<FinancialSummary> get financialData => _financialDataByPeriod[_selectedPeriod] ?? _financialDataByPeriod['Ce mois']!;
+  // Transactions réelles
+  List<Transaction> _allTransactions = [];
+  bool _isLoadingTransactions = false;
 
-  // Mock data pour les transactions
-  final List<Transaction> _allTransactions = [
-    // Entrées (Paiements des familles)
-    Transaction(
-      id: 'TRX001',
-      type: TransactionType.entree,
-      nom: 'Famille TEDONFACK',
-      ville: 'Yaoundé',
-      montant: 10300,
-      date: DateTime(2025, 10, 3, 12, 32),
-    ),
-    Transaction(
-      id: 'TRX002',
-      type: TransactionType.entree,
-      nom: 'Famille FOUDA',
-      ville: 'Douala',
-      montant: 32800,
-      date: DateTime(2025, 10, 2, 20, 17),
-    ),
-    Transaction(
-      id: 'TRX003',
-      type: TransactionType.entree,
-      nom: 'Famille KOUODJIP',
-      ville: 'Yaoundé',
-      montant: 21300,
-      date: DateTime(2025, 10, 1, 10, 44),
-    ),
-    Transaction(
-      id: 'TRX004',
-      type: TransactionType.entree,
-      nom: 'Famille MBIDA',
-      ville: 'Bafoussam',
-      montant: 18000,
-      date: DateTime(2025, 9, 30, 15, 20),
-    ),
-    Transaction(
-      id: 'TRX005',
-      type: TransactionType.entree,
-      nom: 'Famille NOUMENI',
-      ville: 'Yaoundé',
-      montant: 25000,
-      date: DateTime(2025, 9, 29, 9, 15),
-    ),
-    // Sorties (Virements aux professeurs)
-    Transaction(
-      id: 'TRX006',
-      type: TransactionType.sortie,
-      nom: 'Daniel TOUKEA DJOU',
-      ville: 'Yaoundé',
-      montant: 42800,
-      date: DateTime(2025, 10, 3, 14, 0),
-    ),
-    Transaction(
-      id: 'TRX007',
-      type: TransactionType.sortie,
-      nom: 'Carmen KANMEGNE',
-      ville: 'Douala',
-      montant: 38900,
-      date: DateTime(2025, 10, 2, 11, 30),
-    ),
-    Transaction(
-      id: 'TRX008',
-      type: TransactionType.sortie,
-      nom: 'Elysée DJIELE',
-      ville: 'Yaoundé',
-      montant: 28600,
-      date: DateTime(2025, 10, 1, 16, 45),
-    ),
-    Transaction(
-      id: 'TRX009',
-      type: TransactionType.sortie,
-      nom: 'Marie FOTSO',
-      ville: 'Bafoussam',
-      montant: 35000,
-      date: DateTime(2025, 9, 30, 10, 0),
-    ),
-    Transaction(
-      id: 'TRX010',
-      type: TransactionType.sortie,
-      nom: 'Jean KAMGA',
-      ville: 'Yaoundé',
-      montant: 29500,
-      date: DateTime(2025, 9, 29, 13, 20),
-    ),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    _loadFinancialData();
+    _loadTransactions();
+    
+    // Démarrer l'animation après la construction
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      setState(() {
+        _showBottomSummary = true;
+      });
+    });
+  }
 
+  @override
+  void dispose() {
+    _pageController.dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CHARGEMENT DES DONNÉES FINANCIÈRES RÉELLES
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  Future<void> _loadFinancialData() async {
+    setState(() => _isLoadingFinancialData = true);
+    
+    try {
+      DateTime startDate = _getStartDateForPeriod(_selectedPeriod);
+      DateTime endDate = DateTime.now();
+
+      // 1. Total versements (recharges approuvées)
+      QuerySnapshot rechargesSnapshot = await _firestore
+          .collection('recharges')
+          .where('statut', isEqualTo: 'approved')
+          .where('dateValidation', isGreaterThanOrEqualTo: Timestamp.fromDate(startDate))
+          .where('dateValidation', isLessThanOrEqualTo: Timestamp.fromDate(endDate))
+          .get();
+
+      double totalVersements = 0;
+      for (var doc in rechargesSnapshot.docs) {
+        totalVersements += ((doc.data() as Map<String, dynamic>)['montant'] ?? 0).toDouble();
+      }
+
+      // 2. Versements consommés (via missions)
+      QuerySnapshot missionsSnapshot = await _firestore
+          .collection('missions')
+          .where('createdAt', isGreaterThanOrEqualTo: Timestamp.fromDate(startDate))
+          .where('createdAt', isLessThanOrEqualTo: Timestamp.fromDate(endDate))
+          .get();
+
+      double totalConsomme = 0;
+      double totalHeuresConsommees = 0;
+      double totalDu = 0;
+      double totalHeuresValidees = 0;
+      double margeBrute = 0;
+
+      for (var doc in missionsSnapshot.docs) {
+        var data = doc.data() as Map<String, dynamic>;
+        totalConsomme += (data['totalMontantAPayer'] ?? 0).toDouble();
+        totalHeuresConsommees += (data['totalHeuresValidated'] ?? 0).toDouble();
+        totalDu += (data['totalMontantVerseProf'] ?? 0).toDouble();
+        totalHeuresValidees += (data['totalHeuresValidated'] ?? 0).toDouble();
+        margeBrute += (data['commissionPlateforme'] ?? 0).toDouble();
+      }
+
+      // 3. Total virements effectués
+      QuerySnapshot virementsSnapshot = await _firestore
+          .collection('virements')
+          .where('dateVirement', isGreaterThanOrEqualTo: Timestamp.fromDate(startDate))
+          .where('dateVirement', isLessThanOrEqualTo: Timestamp.fromDate(endDate))
+          .where('statutVirement', isEqualTo: 'success')
+          .get();
+
+      double totalVirements = 0;
+      for (var doc in virementsSnapshot.docs) {
+        totalVirements += ((doc.data() as Map<String, dynamic>)['montant'] ?? 0).toDouble();
+      }
+
+      // Calculs des moyennes
+      double cmhVersements = totalHeuresConsommees > 0 ? totalVersements / totalHeuresConsommees : 0;
+      double cmhConsomme = totalHeuresConsommees > 0 ? totalConsomme / totalHeuresConsommees : 0;
+      double cmhDu = totalHeuresValidees > 0 ? totalDu / totalHeuresValidees : 0;
+      double mmvVirements = virementsSnapshot.docs.isNotEmpty ? totalVirements / virementsSnapshot.docs.length : 0;
+      double tauxMarge = totalConsomme > 0 ? (margeBrute / totalConsomme) * 100 : 0;
+      double mmhMarge = totalHeuresValidees > 0 ? margeBrute / totalHeuresValidees : 0;
+
+      setState(() {
+        _financialData = [
+          FinancialSummary(
+            titre: 'Total versements',
+            sousTitre: 'Familles',
+            montant: totalVersements,
+            detail1: '${totalHeuresConsommees.toStringAsFixed(0)} Heures achetées',
+            detail2: 'CMH : ${cmhVersements.toStringAsFixed(0)} F/H',
+          ),
+          FinancialSummary(
+            titre: 'Versements consommés',
+            sousTitre: 'Familles',
+            montant: totalConsomme,
+            detail1: '${totalHeuresConsommees.toStringAsFixed(0)} Heures consommées',
+            detail2: 'CMH : ${cmhConsomme.toStringAsFixed(0)} F/H',
+          ),
+          FinancialSummary(
+            titre: 'Total dû',
+            sousTitre: 'Professeurs',
+            montant: totalDu,
+            detail1: '${totalHeuresValidees.toStringAsFixed(0)} Heures validées',
+            detail2: 'CMH : ${cmhDu.toStringAsFixed(0)} F/H',
+          ),
+          FinancialSummary(
+            titre: 'Total virements',
+            sousTitre: 'Professeurs',
+            montant: totalVirements,
+            detail1: '${virementsSnapshot.docs.length} Virements',
+            detail2: 'MMV : ${mmvVirements.toStringAsFixed(0)} F/H',
+          ),
+          FinancialSummary(
+            titre: 'Marge brute',
+            sousTitre: 'Commissions',
+            montant: margeBrute,
+            detail1: 'TM : ${tauxMarge.toStringAsFixed(1)}%',
+            detail2: 'MMH : ${mmhMarge.toStringAsFixed(0)} F/H',
+          ),
+        ];
+        _isLoadingFinancialData = false;
+      });
+    } catch (e) {
+      print('Erreur chargement données financières: $e');
+      setState(() {
+        _financialData = _getEmptyFinancialSummary();
+        _isLoadingFinancialData = false;
+      });
+    }
+  }
+
+  List<FinancialSummary> _getEmptyFinancialSummary() {
+    return [
+      FinancialSummary(
+        titre: 'Total versements',
+        sousTitre: 'Familles',
+        montant: 0,
+        detail1: '0 Heures achetées',
+        detail2: 'CMH : 0 F/H',
+      ),
+      FinancialSummary(
+        titre: 'Versements consommés',
+        sousTitre: 'Familles',
+        montant: 0,
+        detail1: '0 Heures consommées',
+        detail2: 'CMH : 0 F/H',
+      ),
+      FinancialSummary(
+        titre: 'Total dû',
+        sousTitre: 'Professeurs',
+        montant: 0,
+        detail1: '0 Heures validées',
+        detail2: 'CMH : 0 F/H',
+      ),
+      FinancialSummary(
+        titre: 'Total virements',
+        sousTitre: 'Professeurs',
+        montant: 0,
+        detail1: '0 Virements',
+        detail2: 'MMV : 0 F/H',
+      ),
+      FinancialSummary(
+        titre: 'Marge brute',
+        sousTitre: 'Commissions',
+        montant: 0,
+        detail1: 'TM : 0%',
+        detail2: 'MMH : 0 F/H',
+      ),
+    ];
+  }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CHARGEMENT DES TRANSACTIONS RÉELLES (FAMILLES + PROFESSEURS)
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  Future<void> _loadTransactions() async {
+    setState(() => _isLoadingTransactions = true);
+    
+    try {
+      List<Transaction> transactions = [];
+
+      // 1. ENTRÉES : Recharges approuvées (paiements des familles)
+      QuerySnapshot rechargesSnapshot = await _firestore
+          .collection('recharges')
+          .where('statut', isEqualTo: 'approved')
+          .orderBy('dateValidation', descending: true)
+          .limit(100)
+          .get();
+
+      for (var doc in rechargesSnapshot.docs) {
+        var data = doc.data() as Map<String, dynamic>;
+        
+        // Récupérer le nom de la famille
+        String nom = 'Famille Inconnue';
+        String ville = '';
+        
+        if (data['familleId'] != null) {
+          try {
+            var familleDoc = await _firestore.collection('familles').doc(data['familleId']).get();
+            if (familleDoc.exists) {
+              var familleData = familleDoc.data()!;
+              nom = 'Famille ${familleData['nom'] ?? ''}'.trim();
+              ville = familleData['ville'] ?? '';
+            }
+          } catch (e) {
+            print('Erreur récupération famille: $e');
+          }
+        }
+
+        transactions.add(Transaction(
+          id: doc.id,
+          type: TransactionType.entree,
+          nom: nom,
+          ville: ville,
+          montant: (data['montant'] ?? 0).toDouble(),
+          date: (data['dateValidation'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        ));
+      }
+
+      // 2. SORTIES : Virements aux professeurs
+      QuerySnapshot virementsSnapshot = await _firestore
+          .collection('virements')
+          .where('statutVirement', isEqualTo: 'success')
+          .orderBy('dateVirement', descending: true)
+          .limit(100)
+          .get();
+
+      for (var doc in virementsSnapshot.docs) {
+        var data = doc.data() as Map<String, dynamic>;
+        
+        // Récupérer le nom du professeur
+        String nom = 'Professeur Inconnu';
+        String ville = '';
+        
+        if (data['profId'] != null) {
+          try {
+            var profDoc = await _firestore.collection('professeurs').doc(data['profId']).get();
+            if (profDoc.exists) {
+              var profData = profDoc.data()!;
+              nom = '${profData['nom'] ?? ''} ${profData['prenom'] ?? ''}'.trim();
+              ville = profData['ville'] ?? '';
+            }
+          } catch (e) {
+            print('Erreur récupération prof: $e');
+          }
+        }
+
+        transactions.add(Transaction(
+          id: doc.id,
+          type: TransactionType.sortie,
+          nom: nom,
+          ville: ville,
+          montant: (data['montant'] ?? 0).toDouble(),
+          date: (data['dateVirement'] as Timestamp?)?.toDate() ?? DateTime.now(),
+        ));
+      }
+
+      // Trier par date (plus récent en premier)
+      transactions.sort((a, b) => b.date.compareTo(a.date));
+
+      setState(() {
+        _allTransactions = transactions;
+        _isLoadingTransactions = false;
+      });
+    } catch (e) {
+      print('Erreur chargement transactions: $e');
+      setState(() {
+        _allTransactions = [];
+        _isLoadingTransactions = false;
+      });
+    }
+  }
+
+  DateTime _getStartDateForPeriod(String period) {
+    DateTime now = DateTime.now();
+    switch (period) {
+      case 'Aujourd\'hui':
+        return DateTime(now.year, now.month, now.day);
+      case 'Cette semaine':
+        return now.subtract(Duration(days: now.weekday - 1));
+      case 'Ce mois':
+        return DateTime(now.year, now.month, 1);
+      case 'Le mois dernier':
+        return DateTime(now.year, now.month - 1, 1);
+      case 'Ce trimestre':
+        int currentQuarter = ((now.month - 1) ~/ 3);
+        return DateTime(now.year, currentQuarter * 3 + 1, 1);
+      case 'Ce semestre':
+        int currentSemester = now.month <= 6 ? 1 : 7;
+        return DateTime(now.year, currentSemester, 1);
+      case 'Cette année':
+        return DateTime(now.year, 1, 1);
+      case 'Année dernière':
+        return DateTime(now.year - 1, 1, 1);
+      default:
+        return DateTime(now.year, now.month, 1);
+    }
+  }
+
+  // Filtrage des transactions
   List<Transaction> get _filteredTransactions {
-    var filtered = _allTransactions.where((transaction) {
+    return _allTransactions.where((transaction) {
       // Filtre par type
       if (_selectedType != null) {
         if (_selectedType == 'Entrées' && transaction.type != TransactionType.entree) {
@@ -446,11 +375,6 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
 
       return true;
     }).toList();
-
-    // Tri par date (plus récent en premier)
-    filtered.sort((a, b) => b.date.compareTo(a.date));
-    
-    return filtered;
   }
 
   bool _isTransactionInPeriod(Transaction transaction) {
@@ -497,30 +421,77 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
         return transactionDate.year == now.year - 1;
 
       default:
-        // Pour les périodes manuelles (format: "Du JJ/MM/AAAA au JJ/MM/AAAA")
-        if (_selectedPeriod.startsWith('Du ')) {
-          // TODO: Parser la période manuelle et filtrer
-          return true;
-        }
         return true;
     }
   }
 
-  @override
-  void initState() {
-    super.initState();
-    // Démarrer l'animation après la construction
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      setState(() {
-        _showBottomSummary = true;
-      });
-    });
-  }
+  // ═══════════════════════════════════════════════════════════════════════════
+  // ACTIONS ADMIN SUR PAIEMENTS
+  // ═══════════════════════════════════════════════════════════════════════════
 
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
+  Future<void> _confirmerPaiement(String rechargeId) async {
+    try {
+      final adminId = FirebaseAuth.instance.currentUser?.uid ?? 'admin';
+      
+      DocumentSnapshot rechargeDoc = await _firestore.collection('recharges').doc(rechargeId).get();
+      if (!rechargeDoc.exists) return;
+      
+      var rechargeData = rechargeDoc.data() as Map<String, dynamic>;
+      String familleId = rechargeData['familleId'];
+      double montant = (rechargeData['montant'] ?? 0).toDouble();
+
+      WriteBatch batch = _firestore.batch();
+
+      // 1. Mettre à jour la recharge
+      batch.update(_firestore.collection('recharges').doc(rechargeId), {
+        'statut': 'approved',
+        'dateValidation': FieldValue.serverTimestamp(),
+        'validePar': adminId,
+      });
+
+      // 2. Mettre à jour le wallet
+      batch.update(_firestore.collection('wallets').doc(familleId), {
+        'solde': FieldValue.increment(montant),
+        'lastUpdate': FieldValue.serverTimestamp(),
+      });
+
+      // 3. Créer une transaction
+      batch.set(_firestore.collection('transactions').doc(), {
+        'familleId': familleId,
+        'type': 'recharge',
+        'montant': montant,
+        'moyenPaiement': rechargeData['moyenPaiement'],
+        'statut': 'success',
+        'rechargeId': rechargeId,
+        'validePar': adminId,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+
+      await batch.commit();
+
+      // Recharger les données
+      _loadTransactions();
+      _loadFinancialData();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('✓ Paiement confirmé avec succès'),
+            backgroundColor: Color(0xFF10B981),
+          ),
+        );
+      }
+    } catch (e) {
+      print('Erreur confirmation: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Erreur lors de la confirmation'),
+            backgroundColor: Color(0xFFEF4444),
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -544,7 +515,7 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
         ),
         centerTitle: true,
       ),
-      body: Container(
+      body: SizedBox(
         height: MediaQuery.of(context).size.height - 
                 AppBar().preferredSize.height - 
                 MediaQuery.of(context).padding.top,
@@ -555,325 +526,334 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
               padding: const EdgeInsets.only(bottom: 100),
               child: Column(
                 children: [
-                // Carte résumé avec Stack et bouton superposé
-                Stack(
-                  alignment: Alignment.bottomCenter,
-                  children: [
-                    // Container blanc pour les éléments principaux
-                    Container(
-                      width: double.infinity,
-                      margin: const EdgeInsets.only(bottom: 25),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: const BorderRadius.only(
-                          bottomLeft: Radius.circular(50),
-                          bottomRight: Radius.circular(50),
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.05),
-                            blurRadius: 10,
-                            offset: const Offset(0, 2),
+                  // Carte résumé avec Stack et bouton superposé
+                  Stack(
+                    alignment: Alignment.bottomCenter,
+                    children: [
+                      // Container blanc pour les éléments principaux
+                      Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 25),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: const BorderRadius.only(
+                            bottomLeft: Radius.circular(50),
+                            bottomRight: Radius.circular(50),
                           ),
-                        ],
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(24.0),
-                        child: Column(
-                          children: [
-                            // Carrousel des périodes
-                            SizedBox(
-                              height: 180,
-                              child: PageView.builder(
-                                controller: _pageController,
-                                onPageChanged: (index) {
-                                  setState(() {
-                                    _currentPage = index;
-                                  });
-                                },
-                                itemCount: financialData.length,
-                                itemBuilder: (context, index) {
-                                  final data = financialData[index];
-                                  return Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment: CrossAxisAlignment.center,
-                                    children: [
-                                      const SizedBox(height: 4),
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          Text(
-                                            data.titre,
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(
-                                              fontSize: 16,
-                                              fontWeight: FontWeight.w700,
-                                              color: Colors.black,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          GestureDetector(
-                                            onTap: () {
-                                              FinancialInfoBottomSheet.show(
-                                                context,
-                                                data.titre,
-                                              );
-                                            },
-                                            child: Icon(
-                                              Icons.info_outline,
-                                              size: 16,
-                                              color: Colors.grey[500],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        data.sousTitre,
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                          fontSize: 14,
-                                          color: Color(0xFF6B46C1),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        '${data.montant.toStringAsFixed(0)} F',
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                          fontSize: 36,
-                                          fontWeight: FontWeight.w800,
-                                          color: Colors.black,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Text(
-                                        data.detail1,
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF38B7FF),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        data.detail2,
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.grey[600],
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.05),
+                              blurRadius: 10,
+                              offset: const Offset(0, 2),
                             ),
+                          ],
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(24.0),
+                          child: Column(
+                            children: [
+                              // Carrousel des périodes
+                              _isLoadingFinancialData
+                                  ? const SizedBox(
+                                      height: 180,
+                                      child: Center(child: CircularProgressIndicator()),
+                                    )
+                                  : SizedBox(
+                                      height: 180,
+                                      child: PageView.builder(
+                                        controller: _pageController,
+                                        onPageChanged: (index) {
+                                          setState(() {
+                                            _currentPage = index;
+                                          });
+                                        },
+                                        itemCount: _financialData.length,
+                                        itemBuilder: (context, index) {
+                                          final data = _financialData[index];
+                                          return Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment: CrossAxisAlignment.center,
+                                            children: [
+                                              const SizedBox(height: 4),
+                                              Row(
+                                                mainAxisAlignment: MainAxisAlignment.center,
+                                                children: [
+                                                  Text(
+                                                    data.titre,
+                                                    textAlign: TextAlign.center,
+                                                    style: const TextStyle(
+                                                      fontSize: 16,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: Colors.black,
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  GestureDetector(
+                                                    onTap: () {
+                                                      FinancialInfoBottomSheet.show(
+                                                        context,
+                                                        data.titre,
+                                                      );
+                                                    },
+                                                    child: Icon(
+                                                      Icons.info_outline,
+                                                      size: 16,
+                                                      color: Colors.grey[500],
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                data.sousTitre,
+                                                textAlign: TextAlign.center,
+                                                style: const TextStyle(
+                                                  fontSize: 14,
+                                                  color: Color(0xFF6B46C1),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 8),
+                                              Text(
+                                                '${data.montant.toStringAsFixed(0)} F',
+                                                textAlign: TextAlign.center,
+                                                style: const TextStyle(
+                                                  fontSize: 36,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Colors.black,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 8),
+                                              Text(
+                                                data.detail1,
+                                                textAlign: TextAlign.center,
+                                                style: const TextStyle(
+                                                  fontSize: 16,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Color(0xFF38B7FF),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                data.detail2,
+                                                textAlign: TextAlign.center,
+                                                style: TextStyle(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: Colors.grey[600],
+                                                ),
+                                              ),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                    ),
 
-                            // Indicateurs de page
-                            const SizedBox(height: 16),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: List.generate(
-                                financialData.length,
-                                (index) => AnimatedContainer(
-                                  duration: const Duration(milliseconds: 300),
-                                  margin: const EdgeInsets.symmetric(horizontal: 3),
-                                  width: _currentPage == index ? 21 : 10,
-                                  height: 8,
-                                  decoration: BoxDecoration(
-                                    color: _currentPage == index
-                                        ? const Color(0xFF6B46C1)
-                                        : Colors.grey[300],
-                                    borderRadius: BorderRadius.circular(8),
+                              // Indicateurs de page
+                              const SizedBox(height: 16),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: List.generate(
+                                  _financialData.length,
+                                  (index) => AnimatedContainer(
+                                    duration: const Duration(milliseconds: 300),
+                                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                                    width: _currentPage == index ? 21 : 10,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                      color: _currentPage == index
+                                          ? const Color(0xFF6B46C1)
+                                          : Colors.grey[300],
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
 
-                            const SizedBox(height: 12),
+                              const SizedBox(height: 12),
 
-                            // Info text
-                            Text(
-                              'Les heures comptabilisées ici sont celles qui ont été validées par le parent',
-                              textAlign: TextAlign.center,
+                              // Info text
+                              Text(
+                                'Les heures comptabilisées ici sont celles qui ont été validées par le parent',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey[600],
+                                  height: 1.4,
+                                ),
+                              ),
+
+                              const SizedBox(height: 30),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // Bouton export superposé
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 50),
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: 50,
+                          child: ElevatedButton.icon(
+                            onPressed: _exportData,
+                            icon: const Icon(Icons.download, size: 20, color: Colors.white),
+                            label: const Text(
+                              'Exporter les données',
                               style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey[600],
-                                height: 1.4,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
                               ),
                             ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF6B46C1),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(25),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
 
-                            const SizedBox(height: 30),
+                  const SizedBox(height: 30),
+
+                  // Historique des transactions
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Column(
+                      children: [
+                        const Text(
+                          'Historique des transactions',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+
+                        // Filtres
+                        _buildTransactionFilters(),
+
+                        const SizedBox(height: 12),
+
+                        // Nombre de transactions
+                        Text(
+                          '${_filteredTransactions.length} transaction${_filteredTransactions.length > 1 ? 's' : ''}',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textDark,
+                          ),
+                        ),
+
+                        const SizedBox(height: 16),
+
+                        // Liste des transactions
+                        if (_isLoadingTransactions)
+                          const Center(child: CircularProgressIndicator())
+                        else
+                          ..._filteredTransactions.map((transaction) => _buildTransactionCard(transaction)),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 24),
+                ],
+              ),
+            ),
+
+            // Bouton de sélection de période fixe en bas
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOut,
+                opacity: _showBottomSummary ? 1 : 0,
+                child: AnimatedSlide(
+                  duration: const Duration(milliseconds: 600),
+                  curve: Curves.easeOut,
+                  offset: _showBottomSummary ? Offset.zero : const Offset(0, 0.15),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(20.0),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(25),
+                        topRight: Radius.circular(25),
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black12,
+                          blurRadius: 10,
+                          offset: Offset(0, -2),
+                        ),
+                      ],
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        onPressed: () async {
+                          final period = await PeriodSelectionBottomSheet.show(
+                            context,
+                            selectedPeriod: _selectedPeriod,
+                          );
+                          if (period != null) {
+                            setState(() {
+                              _selectedPeriod = period;
+                              _currentPage = 0;
+                            });
+                            _pageController.animateToPage(
+                              0,
+                              duration: const Duration(milliseconds: 300),
+                              curve: Curves.easeInOut,
+                            );
+                            // Recharger les données
+                            _loadFinancialData();
+                          }
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF6B4CE6),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(25),
+                          ),
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              _selectedPeriod,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const Icon(
+                              Icons.keyboard_arrow_down,
+                              color: Colors.white,
+                              size: 24,
+                            ),
                           ],
                         ),
-                      ),
-                    ),
-
-                    // Bouton export superposé
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 50),
-                      child: SizedBox(
-                        width: double.infinity,
-                        height: 50,
-                        child: ElevatedButton.icon(
-                          onPressed: _exportData,
-                          icon: const Icon(Icons.download, size: 20, color: Colors.white),
-                          label: const Text(
-                            'Exporter les données',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
-                            ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF6B46C1),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(25),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 30),
-
-                // Historique des transactions
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Column(
-                    children: [
-                      const Text(
-                        'Historique des transactions',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      // Filtres
-                      _buildTransactionFilters(),
-
-                      const SizedBox(height: 12),
-
-                      // Nombre de transactions
-                      Text(
-                        '${_filteredTransactions.length} transaction${_filteredTransactions.length > 1 ? 's' : ''}',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textDark,
-                        ),
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // Liste des transactions
-                      ..._filteredTransactions.map((transaction) => _buildTransactionCard(transaction)),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 24),
-              ],
-            ),
-          ),
-
-          // Bouton de sélection de période fixe en bas
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: AnimatedOpacity(
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOut,
-              opacity: _showBottomSummary ? 1 : 0,
-              child: AnimatedSlide(
-                duration: const Duration(milliseconds: 600),
-                curve: Curves.easeOut,
-                offset: _showBottomSummary ? Offset.zero : const Offset(0, 0.15),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(20.0),
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.only(
-                      topLeft: Radius.circular(25),
-                      topRight: Radius.circular(25),
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black12,
-                        blurRadius: 10,
-                        offset: Offset(0, -2),
-                      ),
-                    ],
-                  ),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton(
-                      onPressed: () async {
-                        final period = await PeriodSelectionBottomSheet.show(
-                          context,
-                          selectedPeriod: _selectedPeriod,
-                        );
-                        if (period != null) {
-                          setState(() {
-                            _selectedPeriod = period;
-                            _currentPage = 0; // Réinitialiser à la première page
-                          });
-                          // Animer vers la première page du carrousel
-                          _pageController.animateToPage(
-                            0,
-                            duration: const Duration(milliseconds: 300),
-                            curve: Curves.easeInOut,
-                          );
-                        }
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF6B4CE6),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(25),
-                        ),
-                        elevation: 0,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            _selectedPeriod,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          const Icon(
-                            Icons.keyboard_arrow_down,
-                            color: Colors.white,
-                            size: 24,
-                          ),
-                        ],
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
     );
   }
 
@@ -1099,26 +1079,24 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
                           borderRadius: BorderRadius.circular(25),
                         ),
                         child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Expanded(
-                              child: Text(
-                                type,
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: isSelected
-                                      ? FontWeight.w600
-                                      : FontWeight.normal,
-                                  color: isSelected
-                                      ? AppColors.primaryPurple
-                                      : AppColors.textDark,
-                                ),
+                            Text(
+                              type,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: isSelected
+                                    ? FontWeight.w600
+                                    : FontWeight.normal,
+                                color: isSelected
+                                    ? AppColors.primaryPurple
+                                    : AppColors.textDark,
                               ),
                             ),
                             if (isSelected)
                               const Icon(
                                 Icons.check_circle,
                                 color: AppColors.primaryPurple,
-                                size: 24,
                               ),
                           ],
                         ),
@@ -1128,46 +1106,27 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
                 ),
               ),
 
-              // Bouton de confirmation
-              Container(
+              // Bouton Appliquer
+              Padding(
                 padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(25),
-                    topRight: Radius.circular(25),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.2),
-                      blurRadius: 10,
-                      offset: const Offset(0, -2),
-                    ),
-                  ],
-                ),
                 child: SizedBox(
                   width: double.infinity,
                   height: 50,
                   child: ElevatedButton(
-                    onPressed: selectedType != null
-                        ? () {
-                            Navigator.pop(context, selectedType);
-                          }
-                        : null,
+                    onPressed: () {
+                      Navigator.pop(context, selectedType);
+                    },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primaryPurple,
-                      disabledBackgroundColor: AppColors.greyMedium,
-                      padding: const EdgeInsets.symmetric(vertical: 10),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(25),
                       ),
-                      elevation: 0,
                     ),
                     child: const Text(
-                      'Filtrer',
+                      'Appliquer',
                       style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
                         color: Colors.white,
                       ),
                     ),
@@ -1182,7 +1141,7 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
   }
 
   Widget _buildTransactionCard(Transaction transaction) {
-    final isEntree = transaction.type == TransactionType.entree;
+    final bool isEntree = transaction.type == TransactionType.entree;
 
     return GestureDetector(
       onTap: () {
@@ -1211,7 +1170,6 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
         ),
         child: Row(
           children: [
-            // Icône entrée/sortie
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
@@ -1227,7 +1185,6 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
               ),
             ),
             const SizedBox(width: 12),
-            // Informations
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1258,125 +1215,6 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
                     ),
                   ),
                 ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPaymentCard(Payment payment) {
-    Color statutColor;
-    String statutLabel;
-
-    switch (payment.statut) {
-      case PaymentStatut.succes:
-        statutColor = const Color(0xFF10B981);
-        statutLabel = 'Réussi';
-        break;
-      case PaymentStatut.enCours:
-        statutColor = const Color(0xFFF59E0B);
-        statutLabel = 'En attente';
-        break;
-      case PaymentStatut.echoue:
-        statutColor = const Color(0xFFEF4444);
-        statutLabel = 'Échoué';
-        break;
-    }
-
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => AdminTransactionDetailScreen(
-              transactionId: payment.id,
-            ),
-          ),
-        );
-      },
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(25),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.05),
-              blurRadius: 5,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.payment, size: 16, color: Color(0xFF38B7FF)),
-                    const SizedBox(width: 6),
-                    Text(
-                      payment.mode,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF38B7FF),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: statutColor.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    statutLabel,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: statutColor,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '${payment.montant.toStringAsFixed(0)} FCFA',
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Famille ${payment.famille}',
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              payment.mission,
-              style: TextStyle(
-                fontSize: 13,
-                color: Colors.grey[600],
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '${payment.date.day}/${payment.date.month}/${payment.date.year} à ${payment.date.hour.toString().padLeft(2, '0')}h${payment.date.minute.toString().padLeft(2, '0')}',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.grey[500],
               ),
             ),
           ],
@@ -1462,25 +1300,5 @@ class Transaction {
     required this.ville,
     required this.montant,
     required this.date,
-  });
-}
-
-class Payment {
-  final String id;
-  final String famille;
-  final double montant;
-  final DateTime date;
-  final PaymentStatut statut;
-  final String mission;
-  final String mode;
-
-  Payment({
-    required this.id,
-    required this.famille,
-    required this.montant,
-    required this.date,
-    required this.statut,
-    required this.mission,
-    required this.mode,
   });
 }

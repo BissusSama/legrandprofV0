@@ -1,18 +1,68 @@
 import 'package:flutter/material.dart';
-import '../../services/famille_service.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:legrandprof/services/famille_service.dart';
+import 'package:legrandprof/services/profile_photo_service.dart';
+import 'package:legrandprof/utils/snackbar_helper.dart';
+import 'parent_profile_complete.dart';
 import 'parent_profile_detail_screen.dart';
 import 'payments_screen.dart';
 import 'about_us_screen.dart';
 import 'rate_app_screen.dart';
 
 // ============================================================================
-// ÉCRAN PROFIL PARENT - INTÉGRÉ AVEC FIRESTORE
+// ÉCRAN PROFIL PARENT - VERSION COMPLÈTE AVEC PHOTO ET PARAMÈTRES
 // ============================================================================
-class ParentProfileScreen extends StatelessWidget {
+class ParentProfileScreen extends StatefulWidget {
   const ParentProfileScreen({Key? key}) : super(key: key);
 
   @override
+  State<ParentProfileScreen> createState() => _ParentProfileScreenState();
+}
+
+class _ParentProfileScreenState extends State<ParentProfileScreen> {
+  final _photoService = ProfilePhotoService();
+  bool _isUploadingPhoto = false;
+
+  @override
   Widget build(BuildContext context) {
+    final currentUser = FirebaseAuth.instance.currentUser;
+    
+    if (currentUser == null) {
+      return Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.error_outline, size: 64, color: Colors.red),
+                const SizedBox(height: 16),
+                const Text(
+                  'Utilisateur non connecté',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 24),
+                ElevatedButton(
+                  onPressed: () {
+                    Navigator.pushNamedAndRemoveUntil(
+                      context,
+                      '/login',
+                      (route) => false,
+                    );
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF6B46C1),
+                  ),
+                  child: const Text('Se connecter'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     final FamilleService familleService = FamilleService();
 
     return Scaffold(
@@ -21,80 +71,89 @@ class ParentProfileScreen extends StatelessWidget {
         child: StreamBuilder<Famille?>(
           stream: familleService.getCurrentFamille(),
           builder: (context, snapshot) {
-            // Chargement
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(
                 child: CircularProgressIndicator(
-                  valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF00B4D8)),
+                  valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF6B46C1)),
                 ),
               );
             }
 
-            // Erreur
             if (snapshot.hasError) {
               return Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.error_outline, size: 64, color: Colors.red),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Erreur: ${snapshot.error}',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.red),
-                    ),
-                  ],
+                child: Padding(
+                  padding: const EdgeInsets.all(32.0),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.error_outline, size: 64, color: Colors.red),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Erreur de chargement',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        '${snapshot.error}',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.red,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               );
             }
 
             final famille = snapshot.data;
 
-            // Pas de données - utilisateur non inscrit correctement
             if (famille == null) {
               return Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.warning_amber_rounded, size: 64, color: Colors.orange[700]),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Profil non trouvé',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Veuillez compléter votre profil',
-                      style: TextStyle(fontSize: 14, color: Colors.grey),
-                    ),
-                    const SizedBox(height: 24),
-                    ElevatedButton(
-                      onPressed: () {
-                        // Rediriger vers l'écran de complétion du profil
-                        Navigator.pushReplacementNamed(context, '/parent/profil-complete');
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF00B4D8),
+                child: Padding(
+                  padding: const EdgeInsets.all(32.0),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.warning_amber_rounded, size: 64, color: Colors.orange[700]),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Profil non trouvé',
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
                       ),
-                      child: const Text('Compléter mon profil'),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               );
             }
 
-            // Affichage du profil
             return Column(
               children: [
-                // Header
-                Padding(
-                  padding: const EdgeInsets.all(16.0),
+                // Header avec titre et paramètres
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.grey.withOpacity(0.1),
+                        spreadRadius: 1,
+                        blurRadius: 5,
+                      ),
+                    ],
+                  ),
                   child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Expanded(
+                      const SizedBox(width: 48),
+                      const Expanded(
                         child: Text(
-                          famille.nomCompletParent.toUpperCase(),
-                          style: const TextStyle(
+                          'Mon Profil',
+                          style: TextStyle(
                             fontSize: 18,
                             fontWeight: FontWeight.w600,
                             color: Colors.black,
@@ -102,10 +161,16 @@ class ParentProfileScreen extends StatelessWidget {
                           textAlign: TextAlign.center,
                         ),
                       ),
+                      // ✅ BOUTON PARAMÈTRES FONCTIONNEL
                       IconButton(
                         icon: const Icon(Icons.settings_outlined, color: Colors.black),
                         onPressed: () {
-                          // Action paramètres
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const ParentProfileDetailScreen(),
+                            ),
+                          );
                         },
                       ),
                     ],
@@ -119,7 +184,7 @@ class ParentProfileScreen extends StatelessWidget {
                       children: [
                         const SizedBox(height: 20),
                         
-                        // Avatar avec badge
+                        // ✅ AVATAR AVEC UPLOAD PHOTO FONCTIONNEL
                         _buildAvatar(context, famille),
 
                         const SizedBox(height: 16),
@@ -131,7 +196,7 @@ class ParentProfileScreen extends StatelessWidget {
                             vertical: 8,
                           ),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF00B4D8),
+                            color: const Color(0xFF6B46C1),
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
@@ -154,14 +219,12 @@ class ParentProfileScreen extends StatelessWidget {
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (context) => ParentProfileDetailScreen(
-                                    famille: famille,
-                                  ),
+                                  builder: (context) => const ParentProfileCompleteScreen(),
                                 ),
                               );
                             },
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF00B4D8),
+                              backgroundColor: const Color(0xFF6B46C1),
                               foregroundColor: Colors.white,
                               minimumSize: const Size(double.infinity, 50),
                               shape: RoundedRectangleBorder(
@@ -194,11 +257,17 @@ class ParentProfileScreen extends StatelessWidget {
                             );
                           },
                         ),
+                        // ✅ PARAMÈTRES FONCTIONNEL
                         _buildMenuItem(
                           context,
                           'Paramètres',
                           () {
-                            // Action paramètres
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (context) => const ParentProfileDetailScreen(),
+                              ),
+                            );
                           },
                         ),
                         _buildMenuItem(
@@ -239,6 +308,7 @@ class ParentProfileScreen extends StatelessWidget {
     );
   }
 
+  // ✅ AVATAR AVEC UPLOAD PHOTO FONCTIONNEL
   Widget _buildAvatar(BuildContext context, Famille famille) {
     return Stack(
       clipBehavior: Clip.none,
@@ -254,7 +324,7 @@ class ParentProfileScreen extends StatelessWidget {
                 width: 120,
                 height: 120,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF00B4D8).withOpacity(0.2),
+                  color: const Color(0xFF6B46C1).withOpacity(0.2),
                   shape: BoxShape.circle,
                 ),
                 child: Center(
@@ -265,37 +335,37 @@ class ParentProfileScreen extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 48,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF00B4D8),
+                      color: Color(0xFF6B46C1),
                     ),
                   ),
                 ),
               ),
-        // Bouton ajouter photo
+        // ✅ BOUTON UPLOAD PHOTO FONCTIONNEL
         Positioned(
           top: 0,
           right: 0,
           child: InkWell(
-            onTap: () {
-              // TODO: Implémenter l'upload de photo
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Upload de photo à venir...'),
-                  duration: Duration(seconds: 2),
-                ),
-              );
-            },
+            onTap: _isUploadingPhoto ? null : () => _showPhotoOptions(),
             child: Container(
               width: 32,
               height: 32,
               decoration: const BoxDecoration(
-                color: Color(0xFF00B4D8),
+                color: Color(0xFF6B46C1),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(
-                Icons.add,
-                color: Colors.white,
-                size: 20,
-              ),
+              child: _isUploadingPhoto
+                  ? const Padding(
+                      padding: EdgeInsets.all(6),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : const Icon(
+                      Icons.add,
+                      color: Colors.white,
+                      size: 20,
+                    ),
             ),
           ),
         ),
@@ -303,15 +373,82 @@ class ParentProfileScreen extends StatelessWidget {
     );
   }
 
+  void _showPhotoOptions() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) => Container(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Photo de profil',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 20),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Choisir depuis la galerie'),
+              onTap: () {
+                Navigator.pop(context);
+                _uploadPhoto(fromCamera: false);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt),
+              title: const Text('Prendre une photo'),
+              onTap: () {
+                Navigator.pop(context);
+                _uploadPhoto(fromCamera: true);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _uploadPhoto({required bool fromCamera}) async {
+    setState(() => _isUploadingPhoto = true);
+
+    try {
+      final image = fromCamera
+          ? await _photoService.pickImageFromCamera()
+          : await _photoService.pickImageFromGallery();
+
+      if (image != null) {
+        await _photoService.uploadParentPhoto(image);
+        if (mounted) {
+          SnackBarHelper.showSuccess(context, message: 'Photo mise à jour');
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        SnackBarHelper.showError(context, message: 'Erreur: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isUploadingPhoto = false);
+      }
+    }
+  }
+
   Widget _buildMenuItem(BuildContext context, String title, VoidCallback onTap) {
     return InkWell(
       onTap: onTap,
       child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
           color: Colors.grey[50],
           borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.grey[200]!),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -321,14 +458,9 @@ class ParentProfileScreen extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w500,
-                color: Colors.black,
               ),
             ),
-            Icon(
-              Icons.arrow_forward_ios,
-              size: 16,
-              color: Colors.grey[400],
-            ),
+            const Icon(Icons.arrow_forward_ios, size: 18, color: Colors.grey),
           ],
         ),
       ),

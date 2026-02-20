@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/famille_service.dart';
 
 class SignupScreen extends StatefulWidget {
@@ -60,12 +61,13 @@ class _SignupScreenState extends State<SignupScreen> {
         password: _passwordController.text,
       );
 
-      // 2. Créer le profil Famille dans Firestore (uniquement pour les parents)
+      // 2. Créer le profil dans Firestore selon le rôle
       if (widget.role == 'parent') {
+        // Création du profil famille (logique existante)
         await _familleService.createFamille(
           nomFamille: _nomFamilleController.text.trim().isNotEmpty 
               ? _nomFamilleController.text.trim() 
-              : _nomController.text.trim(), // Utilise le nom de famille si pas de nom de famille spécifique
+              : _nomController.text.trim(),
           nomParent: _nomController.text.trim(),
           prenomParent: _prenomController.text.trim(),
           email: _emailController.text.trim(),
@@ -73,6 +75,27 @@ class _SignupScreenState extends State<SignupScreen> {
           quartier: _quartierController.text.trim(),
           ville: _villeController.text.trim(),
         );
+      } else if (widget.role == 'professeur') {
+        // Création du profil professeur dans Firestore
+        final uid = userCredential.user!.uid;
+        final now = DateTime.now();
+        final mois = ['janvier','février','mars','avril','mai','juin',
+                      'juillet','août','septembre','octobre','novembre','décembre'];
+        final dateInscription = '${now.day} ${mois[now.month - 1]} ${now.year}';
+
+        await FirebaseFirestore.instance.collection('users').doc(uid).set({
+          'uid': uid,
+          'role': 'professeur',
+          'prenom': _prenomController.text.trim(),
+          'nom': _nomController.text.trim(),
+          'email': _emailController.text.trim(),
+          'telephone': _telephoneController.text.trim(),
+          'photoUrl': '',
+          'solde': 0,
+          'dateInscription': dateInscription,
+          'virementEnCours': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
       }
 
       // 3. Envoyer un email de vérification

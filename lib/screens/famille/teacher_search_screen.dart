@@ -26,6 +26,42 @@ class _TeacherSearchScreenState extends State<TeacherSearchScreen> {
   // Matières sélectionnées avec heures et séances
   List<MatiereSelection> _matieresSelectionnees = [];
   
+  // Arguments reçus de la navigation
+  String? _eleveId;
+  String? _eleveNom;
+  String? _eleveClasse;
+  int? _eleveAge;
+  
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    
+    // Récupérer les arguments passés lors de la navigation
+    final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
+    if (args != null) {
+      _eleveId = args['eleveId'] as String?;
+      _eleveNom = args['eleveNom'] as String?;
+      _eleveClasse = args['eleveClasse'] as String?;
+      _eleveAge = args['eleveAge'] as int?;
+      
+      // Pré-remplir les champs si les données sont disponibles
+      if (_eleveNom != null && _childNameController.text.isEmpty) {
+        _childNameController.text = _eleveNom!;
+      }
+      if (_eleveClasse != null && _classeSelectionnee == null) {
+        setState(() {
+          _classeSelectionnee = _eleveClasse;
+        });
+      }
+      
+      print('🎯 Arguments reçus dans TeacherSearchScreen:');
+      print('   - eleveId: $_eleveId');
+      print('   - eleveNom: $_eleveNom');
+      print('   - eleveClasse: $_eleveClasse');
+      print('   - eleveAge: $_eleveAge');
+    }
+  }
+  
   @override
   void dispose() {
     _childNameController.dispose();
@@ -596,6 +632,8 @@ class _TeacherSearchScreenState extends State<TeacherSearchScreen> {
         ? _matieresSelectionnees.first.nom 
         : 'Matière';
     
+    print('🚀 Navigation vers StudentBehaviorScreen avec eleveId: $_eleveId');
+    
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -604,6 +642,8 @@ class _TeacherSearchScreenState extends State<TeacherSearchScreen> {
           studentClass: _classeSelectionnee ?? 'Classe',
           subject: premiereMatiere,
           selectedSubjects: _matieresSelectionnees,
+          eleveId: _eleveId, // ✅ Transmettre l'eleveId
+          eleveAge: _eleveAge,
         ),
       ),
     );

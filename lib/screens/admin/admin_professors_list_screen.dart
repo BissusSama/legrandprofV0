@@ -1,10 +1,10 @@
 // 📍 Emplacement : lib/screens/admin/admin_professors_list_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../utils/app_theme.dart';
 import '../../widgets/city_selection_bottom_sheet.dart';
 import '../../widgets/subject_selection_bottom_sheet.dart';
-import '../../models/admin_mock_data.dart';
 import 'admin_teacher_profile_screen.dart';
 
 class AdminProfessorsListScreen extends StatefulWidget {
@@ -15,78 +15,19 @@ class AdminProfessorsListScreen extends StatefulWidget {
       _AdminProfessorsListScreenState();
 }
 
-class _AdminProfessorsListScreenState extends State<AdminProfessorsListScreen> {
+class _AdminProfessorsListScreenState
+    extends State<AdminProfessorsListScreen> {
   String? _selectedCity;
   bool _filterOngoingMissions = false;
   String? _selectedSubject;
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
 
-  // Mock data pour les professeurs
-  final List<Map<String, dynamic>> _professors = [
-    {
-      'id': '1',
-      'name': 'Daniel TOUKEA DJOU',
-      'subjects': ['Aide aux devoirs', 'Mathématiques', 'Physiques'],
-      'badge': 3,
-    },
-    {
-      'id': '2',
-      'name': 'Carmen Godwin KANMEGNE GOU',
-      'subjects': ['Français', 'Anglais', 'Philosophie'],
-      'badge': 1,
-    },
-    {
-      'id': '3',
-      'name': 'Elysée Gabriel DJELE',
-      'subjects': ['Aide aux devoirs', 'Histoire Géo', 'Anglais'],
-      'badge': null,
-    },
-    {
-      'id': '4',
-      'name': 'Joseph FOMEKONG',
-      'subjects': ['Aide aux devoirs', 'Mathématiques', 'Physiques', 'Chimie'],
-      'badge': null,
-    },
-  ];
-
-  List<Map<String, dynamic>> get _filteredProfessors {
-    return _professors.where((prof) {
-      // Filtre par recherche
-      if (_searchQuery.isNotEmpty) {
-        if (!prof['name']
-            .toString()
-            .toLowerCase()
-            .contains(_searchQuery.toLowerCase())) {
-          return false;
-        }
-      }
-      
-      // Filtre par ville
-      if (_selectedCity != null) {
-        // Filtrer par ville si nécessaire (à implémenter avec les données)
-      }
-      
-      // Filtre par matière
-      if (_selectedSubject != null) {
-        final subjects = prof['subjects'] as List<String>;
-        if (!subjects.contains(_selectedSubject)) {
-          return false;
-        }
-      }
-      
-      // Filtre par missions en cours
-      if (_filterOngoingMissions && (prof['badge'] == null || prof['badge'] == 0)) {
-        return false;
-      }
-      
-      return true;
-    }).toList();
-  }
-
-  void _toggleMissionFilter() {
-    setState(() {
-      _filterOngoingMissions = !_filterOngoingMissions;
+  @override
+  void initState() {
+    super.initState();
+    _searchController.addListener(() {
+      setState(() => _searchQuery = _searchController.text.toLowerCase());
     });
   }
 
@@ -96,6 +37,48 @@ class _AdminProfessorsListScreenState extends State<AdminProfessorsListScreen> {
     super.dispose();
   }
 
+  /// Query Firestore de base pour les professeurs
+  Query<Map<String, dynamic>> _buildQuery() {
+    Query<Map<String, dynamic>> query = FirebaseFirestore.instance
+        .collection('users')
+        .where('role', isEqualTo: 'professeur');
+
+    if (_selectedCity != null) {
+      query = query.where('ville', isEqualTo: _selectedCity);
+    }
+
+    return query;
+  }
+
+  /// Filtres locaux (recherche, matière, missions) appliqués après lecture
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> _applyLocalFilters(
+    List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+  ) {
+    return docs.where((doc) {
+      final data = doc.data();
+      final nom = (data['nom'] ?? '').toString().toLowerCase();
+      final prenom = (data['prenom'] ?? '').toString().toLowerCase();
+
+      // Filtre recherche
+      if (_searchQuery.isNotEmpty) {
+        if (!nom.contains(_searchQuery) && !prenom.contains(_searchQuery)) {
+          return false;
+        }
+      }
+
+      // Filtre matière
+      if (_selectedSubject != null) {
+        final matieres = (data['matieres'] ?? data['subjects'] ?? []) as List<dynamic>;
+        if (!matieres.any((m) =>
+            m.toString().toLowerCase() == _selectedSubject!.toLowerCase())) {
+          return false;
+        }
+      }
+
+      return true;
+    }).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -103,19 +86,9 @@ class _AdminProfessorsListScreenState extends State<AdminProfessorsListScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // Header
             _buildHeader(),
-            
-            // Filters
             _buildFilters(),
-            
-            // Count
-            _buildCount(),
-            
-            // List
-            Expanded(
-              child: _buildProfessorsList(),
-            ),
+            Expanded(child: _buildProfessorsList()),
           ],
         ),
       ),
@@ -130,11 +103,7 @@ class _AdminProfessorsListScreenState extends State<AdminProfessorsListScreen> {
         children: [
           GestureDetector(
             onTap: () => Navigator.pop(context),
-            child: const Icon(
-              Icons.arrow_back,
-              color: AppColors.textDark,
-              size: 20,
-            ),
+            child: const Icon(Icons.arrow_back, color: AppColors.textDark, size: 20),
           ),
           const Expanded(
             child: Center(
@@ -148,7 +117,7 @@ class _AdminProfessorsListScreenState extends State<AdminProfessorsListScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 40), // Pour équilibrer le layout
+          const SizedBox(width: 40),
         ],
       ),
     );
@@ -166,123 +135,51 @@ class _AdminProfessorsListScreenState extends State<AdminProfessorsListScreen> {
             _buildFilterChip(
               label: 'Mission',
               isActive: _filterOngoingMissions,
-              onTap: _toggleMissionFilter,
+              onTap: () => setState(() => _filterOngoingMissions = !_filterOngoingMissions),
               showClose: _filterOngoingMissions,
             ),
             const SizedBox(width: 12),
-            
+
             // Filtre Matière
             GestureDetector(
               onTap: () async {
-                if (_selectedSubject == null) {
-                  final subject = await SubjectSelectionBottomSheet.show(
-                    context,
-                    selectedSubject: _selectedSubject,
-                  );
-                  if (subject != null) {
-                    setState(() {
-                      _selectedSubject = subject;
-                    });
-                  }
+                if (_selectedSubject != null) {
+                  setState(() => _selectedSubject = null);
+                  return;
                 }
+                final subject = await SubjectSelectionBottomSheet.show(
+                  context,
+                  selectedSubject: _selectedSubject,
+                );
+                if (subject != null) setState(() => _selectedSubject = subject);
               },
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  color: _selectedSubject != null ? AppColors.primaryPurple : Colors.white,
-                  border: Border.all(
-                    color: _selectedSubject != null ? AppColors.primaryPurple : AppColors.greyMedium,
-                  ),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_selectedSubject != null) ...[
-                      GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _selectedSubject = null;
-                          });
-                        },
-                        child: const Icon(
-                          Icons.close,
-                          size: 16,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    Text(
-                      _selectedSubject ?? 'Matière',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: _selectedSubject != null ? Colors.white : AppColors.textDark,
-                      ),
-                    ),
-                  ],
-                ),
+              child: _buildDropdownChip(
+                label: _selectedSubject ?? 'Matière',
+                isActive: _selectedSubject != null,
               ),
             ),
             const SizedBox(width: 12),
-            
+
             // Filtre Ville
             GestureDetector(
               onTap: () async {
-                if (_selectedCity == null) {
-                  final city = await CitySelectionBottomSheet.show(
-                    context,
-                    selectedCity: _selectedCity,
-                  );
-                  if (city != null) {
-                    setState(() {
-                      _selectedCity = city;
-                    });
-                  }
+                if (_selectedCity != null) {
+                  setState(() => _selectedCity = null);
+                  return;
                 }
+                final city = await CitySelectionBottomSheet.show(
+                  context,
+                  selectedCity: _selectedCity,
+                );
+                if (city != null) setState(() => _selectedCity = city);
               },
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: BoxDecoration(
-                  color: _selectedCity != null ? AppColors.primaryPurple : Colors.white,
-                  border: Border.all(
-                    color: _selectedCity != null ? AppColors.primaryPurple : AppColors.greyMedium,
-                  ),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_selectedCity != null) ...[
-                      GestureDetector(
-                        onTap: () {
-                          setState(() {
-                            _selectedCity = null;
-                          });
-                        },
-                        child: const Icon(
-                          Icons.close,
-                          size: 16,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    Text(
-                      _selectedCity ?? 'Ville',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        color: _selectedCity != null ? Colors.white : AppColors.textDark,
-                      ),
-                    ),
-                  ],
-                ),
+              child: _buildDropdownChip(
+                label: _selectedCity ?? 'Ville',
+                isActive: _selectedCity != null,
               ),
             ),
             const SizedBox(width: 12),
-            
+
             // Champ de recherche
             Container(
               width: 200,
@@ -296,27 +193,12 @@ class _AdminProfessorsListScreenState extends State<AdminProfessorsListScreen> {
                 controller: _searchController,
                 decoration: const InputDecoration(
                   hintText: 'Rechercher',
-                  hintStyle: TextStyle(
-                    fontSize: 16,
-                    color: AppColors.textLight,
-                  ),
-                  prefixIcon: Icon(
-                    Icons.search,
-                    size: 20,
-                    color: AppColors.textLight,
-                  ),
+                  hintStyle: TextStyle(fontSize: 16, color: AppColors.textLight),
+                  prefixIcon: Icon(Icons.search, size: 20, color: AppColors.textLight),
                   border: InputBorder.none,
                   contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 ),
-                style: const TextStyle(
-                  fontSize: 16,
-                  color: AppColors.textDark,
-                ),
-                onChanged: (value) {
-                  setState(() {
-                    _searchQuery = value;
-                  });
-                },
+                style: const TextStyle(fontSize: 16, color: AppColors.textDark),
               ),
             ),
           ],
@@ -346,11 +228,7 @@ class _AdminProfessorsListScreenState extends State<AdminProfessorsListScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (showClose) ...[
-              const Icon(
-                Icons.close,
-                size: 16,
-                color: Colors.white,
-              ),
+              const Icon(Icons.close, size: 16, color: Colors.white),
               const SizedBox(width: 4),
             ],
             Text(
@@ -367,122 +245,284 @@ class _AdminProfessorsListScreenState extends State<AdminProfessorsListScreen> {
     );
   }
 
-  Widget _buildCount() {
+  Widget _buildDropdownChip({required String label, required bool isActive}) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-      alignment: Alignment.centerLeft,
-      child: Text(
-        '${_filteredProfessors.length} professeurs',
-        style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: AppColors.textDark,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: isActive ? AppColors.primaryPurple : Colors.white,
+        border: Border.all(
+          color: isActive ? AppColors.primaryPurple : AppColors.greyMedium,
         ),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isActive) ...[
+            const Icon(Icons.close, size: 16, color: Colors.white),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+              color: isActive ? Colors.white : AppColors.textDark,
+            ),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildProfessorsList() {
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      itemCount: _filteredProfessors.length,
-      itemBuilder: (context, index) {
-        final professor = _filteredProfessors[index];
-        return _buildProfessorCard(professor);
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _buildQuery().snapshots(),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snap.hasError) {
+          return Center(child: Text('Erreur: ${snap.error}'));
+        }
+
+        var docs = snap.data?.docs ?? [];
+        docs = _applyLocalFilters(docs);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Compteur
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Text(
+                '${docs.length} professeur${docs.length > 1 ? 's' : ''}',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.textDark,
+                ),
+              ),
+            ),
+            Expanded(
+              child: docs.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.school, size: 64, color: Colors.grey.shade300),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'Aucun professeur trouvé',
+                            style: TextStyle(color: AppColors.textLight),
+                          ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      itemCount: docs.length,
+                      itemBuilder: (context, index) {
+                        return _ProfessorCard(
+                          doc: docs[index],
+                          filterOngoingMissions: _filterOngoingMissions,
+                        );
+                      },
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+// ==================== CARTE PROFESSEUR ====================
+class _ProfessorCard extends StatelessWidget {
+  final QueryDocumentSnapshot<Map<String, dynamic>> doc;
+  final bool filterOngoingMissions;
+
+  const _ProfessorCard({
+    Key? key,
+    required this.doc,
+    required this.filterOngoingMissions,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final data = doc.data();
+    final uid = doc.id;
+    final nom = (data['nom'] ?? '').toString().toUpperCase();
+    final prenom = data['prenom'] ?? '';
+    final displayName = '$prenom $nom'.trim();
+
+    // Récupération des matières — champ 'matieres' (liste) ou 'subjects'
+    final matieresRaw = (data['matieres'] ?? data['subjects'] ?? []) as List<dynamic>;
+    final matieres = matieresRaw.map((m) => m.toString()).toList();
+
+    return FutureBuilder<int>(
+      future: _countMissionsActives(uid),
+      builder: (context, snap) {
+        final nbMissions = snap.data ?? 0;
+
+        // Filtre missions actives côté client
+        if (filterOngoingMissions && nbMissions == 0) {
+          return const SizedBox.shrink();
+        }
+
+        return GestureDetector(
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => AdminTeacherProfileScreen(
+                  teacher: _toTeacherMap(data, uid, nbMissions, matieres),
+                ),
+              ),
+            );
+          },
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(25),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Nom du professeur
+                      Text(
+                        displayName,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textDark,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+
+                      // Tags matières
+                      matieres.isEmpty
+                          ? const Text(
+                              'Matières non renseignées',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppColors.textLight,
+                              ),
+                            )
+                          : Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: matieres
+                                  .take(4) // max 4 tags affichés
+                                  .map((subject) => _SubjectChip(label: subject))
+                                  .toList()
+                                ..addAll(
+                                  matieres.length > 4
+                                      ? [_SubjectChip(label: '+${matieres.length - 4}')]
+                                      : [],
+                                ),
+                            ),
+                    ],
+                  ),
+                ),
+
+                // Badge missions actives
+                if (nbMissions > 0) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: const BoxDecoration(
+                      color: AppColors.primaryPurple,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Center(
+                      child: Text(
+                        '$nbMissions',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
       },
     );
   }
 
-  Widget _buildProfessorCard(Map<String, dynamic> professor) {
-    final teacher = AdminMockData.teachers[professor['id']];
-    
-    return GestureDetector(
-      onTap: () {
-        if (teacher != null) {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (context) => AdminTeacherProfileScreen(teacher: teacher),
-            ),
-          );
-        }
-      },
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(25),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    professor['name'],
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textDark,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: (professor['subjects'] as List<String>)
-                        .map((subject) => Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.background,
-                                border: Border.all(
-                                  color: AppColors.primaryPurple,
-                                  width: 1,
-                                ),
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                              child: Text(
-                                subject,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.primaryPurple,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ))
-                        .toList(),
-                  ),
-                ],
-              ),
-            ),
-            if (professor['badge'] != null)
-              Container(
-                width: 28,
-                height: 28,
-                decoration: const BoxDecoration(
-                  color: AppColors.primaryPurple,
-                  shape: BoxShape.circle,
-                ),
-                child: Center(
-                  child: Text(
-                    '${professor['badge']}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-          ],
+  Future<int> _countMissionsActives(String professeurId) async {
+    // On cherche dans 'users' uid OU dans un champ professeurId dans missions
+    final snap = await FirebaseFirestore.instance
+        .collection('missions')
+        .where('professeurId', isEqualTo: professeurId)
+        .where('statut', isEqualTo: 'en_cours')
+        .get();
+    return snap.docs.length;
+  }
+
+  /// Convertit le document Firestore en map compatible avec AdminTeacherProfileScreen
+  Map<String, dynamic> _toTeacherMap(
+    Map<String, dynamic> data,
+    String uid,
+    int nbMissions,
+    List<String> matieres,
+  ) {
+    return {
+      'id': uid,
+      'uid': uid,
+      'name': '${data['prenom'] ?? ''} ${(data['nom'] ?? '').toUpperCase()}'.trim(),
+      'firstName': data['prenom'] ?? '',
+      'lastName': data['nom'] ?? '',
+      'email': data['email'] ?? '',
+      'phone': data['telephone'] ?? '',
+      'city': data['ville'] ?? '',
+      'quartier': data['quartier'] ?? '',
+      'subjects': matieres,
+      'badge': nbMissions > 0 ? nbMissions : null,
+      'rating': data['noteGlobale'] ?? 0.0,
+      'status': data['statut'] ?? 'actif',
+      'profilComplet': data['profilComplet'] ?? false,
+      'dateInscription': data['dateInscription'],
+      // Données brutes conservées
+      '_raw': data,
+      '_uid': uid,
+    };
+  }
+}
+
+// ==================== CHIP MATIÈRE ====================
+class _SubjectChip extends StatelessWidget {
+  final String label;
+  const _SubjectChip({Key? key, required this.label}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        border: Border.all(color: AppColors.primaryPurple, width: 1),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          fontSize: 12,
+          color: AppColors.primaryPurple,
+          fontWeight: FontWeight.w500,
         ),
       ),
     );
   }
 }
-

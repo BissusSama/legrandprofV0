@@ -1,69 +1,64 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:legrandprof/services/paiement_service.dart';
 
-class RechargeScreen extends StatefulWidget {
-  final String studentName;
-  final String studentClass;
-  final String subject;
+// ============================================================================
+// ÉCRAN DE RECHARGE - COMPLET AVEC CHOIX PERSONNALISÉ
+// ============================================================================
 
-  const RechargeScreen({
+class RechargeScreenComplete extends StatefulWidget {
+  final String eleveId;
+  final String eleveNom;
+  final String eleveClasse;
+
+  const RechargeScreenComplete({
     Key? key,
-    required this.studentName,
-    required this.studentClass,
-    required this.subject,
+    required this.eleveId,
+    required this.eleveNom,
+    required this.eleveClasse,
   }) : super(key: key);
 
   @override
-  State<RechargeScreen> createState() => _RechargeScreenState();
+  State<RechargeScreenComplete> createState() => _RechargeScreenCompleteState();
 }
 
-class _RechargeScreenState extends State<RechargeScreen> {
-  double _sliderValue = 10.0; // Valeur par défaut en heures
-  final TextEditingController _phoneController = TextEditingController();
-  String? _selectedOperator;
-
-  // Opérateurs disponibles
-  final List<Map<String, String>> operators = [
-    {'name': 'MTN', 'icon': '📱', 'color': '#FFCC00'},
-    {'name': 'Orange', 'icon': '🔶', 'color': '#FF6600'},
-  ];
+class _RechargeScreenCompleteState extends State<RechargeScreenComplete> {
+  final PaiementService _paiementService = PaiementService();
+  
+  // Étapes du processus
+  int _currentStep = 0; // 0: Choix forfait, 1: Mode paiement, 2: Confirmation
+  
+  // Sélections
+  Map<String, dynamic>? _forfaitSelectionne;
+  String? _modePaiementSelectionne;
+  
+  // Pour forfait personnalisé
+  bool _isCustomForfait = false;
+  int _customHeures = 1;
+  
+  // Controllers
+  final TextEditingController _numeroController = TextEditingController();
+  final TextEditingController _referenceController = TextEditingController();
+  
+  bool _isLoading = false;
 
   @override
-  void initState() {
-    super.initState();
-    _phoneController.addListener(_detectOperator);
+  void dispose() {
+    _numeroController.dispose();
+    _referenceController.dispose();
+    super.dispose();
   }
 
-  void _detectOperator() {
-    final phone = _phoneController.text;
-    if (phone.startsWith('67') ||
-        phone.startsWith('650') ||
-        phone.startsWith('651') ||
-        phone.startsWith('652') ||
-        phone.startsWith('653') ||
-        phone.startsWith('654')) {
-      setState(() {
-        _selectedOperator = 'MTN';
-      });
-    } else if (phone.startsWith('69') ||
-        phone.startsWith('655') ||
-        phone.startsWith('656') ||
-        phone.startsWith('657') ||
-        phone.startsWith('658') ||
-        phone.startsWith('659')) {
-      setState(() {
-        _selectedOperator = 'Orange';
-      });
-    } else {
-      setState(() {
-        _selectedOperator = null;
-      });
-    }
-  }
-
-  int _calculateAmount() {
-    // 1 heure = 2000 FCFA
-    return (_sliderValue * 2000).toInt();
+  // Calculer le prix du forfait personnalisé
+  Map<String, dynamic> _getCustomForfait() {
+    final tarifHoraire = 2000;
+    return {
+      'heures': _customHeures,
+      'prix': _customHeures * tarifHoraire,
+      'economie': 0,
+      'tarifHoraire': tarifHoraire,
+      'custom': true,
+    };
   }
 
   @override
@@ -71,410 +66,985 @@ class _RechargeScreenState extends State<RechargeScreen> {
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: const Color(0xFF6B46C1),
         elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
+          icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
-          'Recharger',
+          'Recharger le compte',
           style: TextStyle(
-            color: Colors.black,
+            color: Colors.white,
             fontSize: 18,
             fontWeight: FontWeight.w600,
           ),
         ),
         centerTitle: true,
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
+      body: Column(
+        children: [
+          // En-tête avec infos enfant
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: const BoxDecoration(
+              color: Color(0xFF6B46C1),
+              borderRadius: BorderRadius.only(
+                bottomLeft: Radius.circular(30),
+                bottomRight: Radius.circular(30),
+              ),
+            ),
+            child: Column(
+              children: [
+                CircleAvatar(
+                  radius: 35,
+                  backgroundColor: Colors.white,
+                  child: Text(
+                    widget.eleveNom[0].toUpperCase(),
+                    style: const TextStyle(
+                      color: Color(0xFF6B46C1),
+                      fontSize: 32,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  widget.eleveNom,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  widget.eleveClasse,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 14,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // Indicateur d'étapes
+          _buildStepIndicator(),
+
+          // Contenu selon l'étape
+          Expanded(
+            child: _buildStepContent(),
+          ),
+
+          // Bouton d'action
+          _buildActionButton(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStepIndicator() {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 20),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _buildStepDot(0, 'Forfait'),
+          _buildStepLine(0),
+          _buildStepDot(1, 'Paiement'),
+          _buildStepLine(1),
+          _buildStepDot(2, 'Confirmation'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStepDot(int step, String label) {
+    final isActive = _currentStep >= step;
+    return Column(
+      children: [
+        Container(
+          width: 36,
+          height: 36,
+          decoration: BoxDecoration(
+            color: isActive ? const Color(0xFF6B46C1) : Colors.grey[300],
+            shape: BoxShape.circle,
+          ),
+          child: Center(
+            child: isActive
+                ? const Icon(Icons.check, color: Colors.white, size: 20)
+                : Text(
+                    '${step + 1}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            color: isActive ? const Color(0xFF6B46C1) : Colors.grey[600],
+            fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStepLine(int beforeStep) {
+    final isActive = _currentStep > beforeStep;
+    return Container(
+      width: 40,
+      height: 2,
+      color: isActive ? const Color(0xFF6B46C1) : Colors.grey[300],
+      margin: const EdgeInsets.only(bottom: 20),
+    );
+  }
+
+  Widget _buildStepContent() {
+    switch (_currentStep) {
+      case 0:
+        return _buildForfaitSelection();
+      case 1:
+        return _buildPaiementSelection();
+      case 2:
+        return _buildConfirmation();
+      default:
+        return Container();
+    }
+  }
+
+  // ============================================================================
+  // ÉTAPE 1 : SÉLECTION DU FORFAIT (AVEC PERSONNALISÉ)
+  // ============================================================================
+
+  Widget _buildForfaitSelection() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Choisissez votre forfait',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: Colors.black,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Sélectionnez le nombre d\'heures de cours',
+            style: TextStyle(
+              fontSize: 14,
+              color: Colors.grey[600],
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // Liste des forfaits prédéfinis
+          ...PaiementService.forfaits.where((f) => f['custom'] != true).map((forfait) {
+            return _buildForfaitCard(forfait);
+          }).toList(),
+
+          // Forfait personnalisé
+          _buildCustomForfaitCard(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildForfaitCard(Map<String, dynamic> forfait) {
+    final isSelected = _forfaitSelectionne == forfait && !_isCustomForfait;
+    final isPopulaire = forfait['populaire'] == true;
+
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _forfaitSelectionne = forfait;
+          _isCustomForfait = false;
+        });
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFF3F0FF) : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected ? const Color(0xFF6B46C1) : Colors.grey[300]!,
+            width: isSelected ? 2 : 1,
+          ),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFF6B46C1).withOpacity(0.2),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : null,
+        ),
+        child: Stack(
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '${forfait['heures']} heures',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                        color: isSelected
+                            ? const Color(0xFF6B46C1)
+                            : Colors.black,
+                      ),
+                    ),
+                    if (isSelected)
+                      const Icon(
+                        Icons.check_circle,
+                        color: Color(0xFF6B46C1),
+                        size: 28,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${forfait['prix']} FCFA',
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF6B46C1),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${forfait['tarifHoraire']} FCFA/heure',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Colors.grey[600],
+                  ),
+                ),
+                if (forfait['economie'] > 0) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.green[50],
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'Économisez ${forfait['economie']} FCFA',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.green[700],
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (isPopulaire)
+              Positioned(
+                top: -10,
+                right: -10,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.orange,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    '⭐ POPULAIRE',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCustomForfaitCard() {
+    final customForfait = _getCustomForfait();
+    final isSelected = _isCustomForfait;
+
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _isCustomForfait = true;
+          _forfaitSelectionne = customForfait;
+        });
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFF3F0FF) : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected ? const Color(0xFF6B46C1) : Colors.grey[300]!,
+            width: isSelected ? 2 : 1,
+          ),
+          boxShadow: isSelected
+              ? [
+                  BoxShadow(
+                    color: const Color(0xFF6B46C1).withOpacity(0.2),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : null,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Student info
-            Text(
-              '${widget.studentName}, ${widget.studentClass} - ${widget.subject}',
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 32),
-
-            // Amount selector card
-            Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE3F2FD),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Column(
-                children: [
-                  // Hours display
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          '${_sliderValue.toInt()}',
-                          style: const TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      const Text(
-                        'Heures',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                          color: Colors.black87,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-
-                  // Equals sign
-                  const Icon(
-                    Icons.arrow_downward,
-                    size: 24,
-                    color: Colors.black54,
-                  ),
-                  const SizedBox(height: 4),
-
-                  // Amount display
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 16,
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.tune,
+                      color: isSelected ? const Color(0xFF6B46C1) : Colors.grey[600],
                     ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Forfait personnalisé',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: isSelected ? const Color(0xFF6B46C1) : Colors.black,
+                      ),
+                    ),
+                  ],
+                ),
+                if (isSelected)
+                  const Icon(
+                    Icons.check_circle,
+                    color: Color(0xFF6B46C1),
+                    size: 28,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            
+            if (isSelected) ...[
+              // Slider pour choisir le nombre d'heures
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    'Nombre d\'heures :',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Colors.grey[700],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF2196F3),
-                      borderRadius: BorderRadius.circular(16),
+                      color: const Color(0xFF6B46C1),
+                      borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
-                      '${_calculateAmount().toString().replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]},')} FCFA',
+                      '$_customHeures heures',
                       style: const TextStyle(
-                        fontSize: 28,
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
                         color: Colors.white,
                       ),
                     ),
                   ),
-                  const SizedBox(height: 24),
-
-                  // Slider
-                  SliderTheme(
-                    data: SliderTheme.of(context).copyWith(
-                      activeTrackColor: const Color(0xFF2196F3),
-                      inactiveTrackColor: Colors.blue[100],
-                      thumbColor: const Color(0xFF2196F3),
-                      overlayColor: const Color(0xFF2196F3).withOpacity(0.2),
-                      trackHeight: 6,
-                      thumbShape:
-                          const RoundSliderThumbShape(enabledThumbRadius: 12),
-                    ),
-                    child: Slider(
-                      value: _sliderValue,
-                      min: 1,
-                      max: 50,
-                      divisions: 49,
-                      onChanged: (value) {
-                        setState(() {
-                          _sliderValue = value;
-                        });
-                      },
-                    ),
-                  ),
-
-                  // Min/Max labels
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '1h',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.black54,
-                          ),
-                        ),
-                        Text(
-                          '50h',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.black54,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
               ),
-            ),
-            const SizedBox(height: 32),
-
-            // Phone number input
-            const Text(
-              'numéro de téléphone',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: Colors.black87,
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _phoneController,
-              keyboardType: TextInputType.phone,
-              inputFormatters: [
-                FilteringTextInputFormatter.digitsOnly,
-                LengthLimitingTextInputFormatter(9),
-              ],
-              decoration: InputDecoration(
-                hintText: 'Ex: 690123456',
-                hintStyle: TextStyle(color: Colors.grey[400]),
-                filled: true,
-                fillColor: Colors.grey[50],
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
-                ),
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 16,
-                ),
-                prefixIcon: const Icon(Icons.phone, color: Colors.black54),
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            // Operator detection
-            if (_selectedOperator != null) ...[
-              const Text(
-                'Opérateur téléphonique identifié',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                  color: Colors.black54,
-                ),
+              const SizedBox(height: 12),
+              Slider(
+                value: _customHeures.toDouble(),
+                min: 1,
+                max: 100,
+                divisions: 99,
+                activeColor: const Color(0xFF6B46C1),
+                label: '$_customHeures h',
+                onChanged: (value) {
+                  setState(() {
+                    _customHeures = value.toInt();
+                    _forfaitSelectionne = _getCustomForfait();
+                  });
+                },
               ),
               const SizedBox(height: 12),
-              Row(
-                children: operators.map((operator) {
-                  final isSelected = operator['name'] == _selectedOperator;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 12),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 10,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isSelected
-                            ? _getOperatorColor(operator['name']!)
-                                .withOpacity(0.1)
-                            : Colors.grey[100],
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isSelected
-                              ? _getOperatorColor(operator['name']!)
-                              : Colors.transparent,
-                          width: 2,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (isSelected)
-                            Icon(
-                              Icons.check_circle,
-                              size: 20,
-                              color: _getOperatorColor(operator['name']!),
-                            ),
-                          if (isSelected) const SizedBox(width: 8),
-                          Text(
-                            operator['name']!,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: isSelected
-                                  ? FontWeight.bold
-                                  : FontWeight.w500,
-                              color: isSelected
-                                  ? _getOperatorColor(operator['name']!)
-                                  : Colors.black54,
-                            ),
-                          ),
-                        ],
+              
+              // Prix calculé
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF6B46C1).withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Prix total :',
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: Colors.grey[700],
                       ),
                     ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 32),
-            ] else
-              const SizedBox(height: 32),
-
-            // Recharge button
-            SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: ElevatedButton(
-                onPressed: _selectedOperator != null &&
-                        _phoneController.text.length == 9
-                    ? () => _processRecharge()
-                    : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2196F3),
-                  disabledBackgroundColor: Colors.grey[300],
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  elevation: 0,
-                ),
-                child: const Text(
-                  'Recharger',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  ),
+                    Text(
+                      '${customForfait['prix']} FCFA',
+                      style: const TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF6B46C1),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-            const SizedBox(height: 16),
-
-            // Info text
-            Center(
-              child: Text(
-                'Vous recevrez une notification de paiement\nsur le ${_phoneController.text.isEmpty ? "numéro indiqué" : _phoneController.text}',
-                textAlign: TextAlign.center,
+            ] else ...[
+              Text(
+                'Choisissez le nombre exact d\'heures dont vous avez besoin',
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 14,
                   color: Colors.grey[600],
-                  height: 1.4,
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Color _getOperatorColor(String operator) {
-    if (operator == 'MTN') {
-      return const Color(0xFFFFCC00);
-    } else if (operator == 'Orange') {
-      return const Color(0xFFFF6600);
-    }
-    return Colors.grey;
-  }
+  // ============================================================================
+  // ÉTAPE 2 : SÉLECTION DU MODE DE PAIEMENT
+  // ============================================================================
 
-  void _processRecharge() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const CircularProgressIndicator(),
-            const SizedBox(height: 16),
-            const Text(
-              'Traitement en cours...',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w500,
-              ),
+  Widget _buildPaiementSelection() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Mode de paiement',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: Colors.black,
             ),
-            const SizedBox(height: 8),
-            Text(
-              'Vérification du paiement ${_calculateAmount()} FCFA',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 13,
-                color: Colors.grey[600],
-              ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Choisissez votre méthode de paiement',
+            style: TextStyle(
+              fontSize: 14,
+              color: Colors.grey[600],
             ),
-          ],
-        ),
-      ),
-    );
+          ),
+          const SizedBox(height: 24),
 
-    // Simuler le traitement
-    Future.delayed(const Duration(seconds: 2), () {
-      Navigator.pop(context); // Fermer le dialog
-      _showSuccessDialog();
-    });
-  }
+          // Liste des modes de paiement
+          ...PaiementService.modesPaiement.map((mode) {
+            return _buildModePaiementCard(mode);
+          }).toList(),
 
-  void _showSuccessDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.green[50],
-                shape: BoxShape.circle,
+          const SizedBox(height: 24),
+
+          // Champ numéro de téléphone
+          TextField(
+            controller: _numeroController,
+            decoration: InputDecoration(
+              labelText: 'Votre numéro de téléphone',
+              hintText: '+237 6XX XX XX XX',
+              prefixIcon: const Icon(Icons.phone, color: Color(0xFF6B46C1)),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
               ),
-              child: const Icon(
-                Icons.check,
-                size: 48,
-                color: Colors.green,
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFF6B46C1), width: 2),
               ),
             ),
-            const SizedBox(height: 16),
-            const Text(
-              'Recharge réussie !',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
+            keyboardType: TextInputType.phone,
+          ),
+
+          const SizedBox(height: 16),
+
+          // Champ référence (optionnel)
+          TextField(
+            controller: _referenceController,
+            decoration: InputDecoration(
+              labelText: 'Référence de transaction (optionnel)',
+              hintText: 'Ex: ABC123456',
+              prefixIcon: const Icon(Icons.receipt_long, color: Color(0xFF6B46C1)),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFF6B46C1), width: 2),
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              '${_sliderValue.toInt()} heures ajoutées',
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey[600],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context); // Fermer le dialog
-              Navigator.pop(context); // Retour à l'écran précédent
-            },
-            child: const Text('OK'),
           ),
         ],
       ),
     );
   }
 
-  @override
-  void dispose() {
-    _phoneController.dispose();
-    super.dispose();
+  Widget _buildModePaiementCard(Map<String, String> mode) {
+    final isSelected = _modePaiementSelectionne == mode['code'];
+
+    return GestureDetector(
+      onTap: () {
+        setState(() {
+          _modePaiementSelectionne = mode['code'];
+        });
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFF3F0FF) : Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSelected ? const Color(0xFF6B46C1) : Colors.grey[300]!,
+            width: isSelected ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Text(
+              mode['icon']!,
+              style: const TextStyle(fontSize: 32),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    mode['nom']!,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: isSelected
+                          ? const Color(0xFF6B46C1)
+                          : Colors.black,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Envoyer au: ${mode['numero']}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.grey[600],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (isSelected)
+              const Icon(
+                Icons.check_circle,
+                color: Color(0xFF6B46C1),
+                size: 28,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ============================================================================
+  // ÉTAPE 3 : CONFIRMATION
+  // ============================================================================
+
+  Widget _buildConfirmation() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Confirmation',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: Colors.black,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Vérifiez les informations avant de valider',
+            style: TextStyle(
+              fontSize: 14,
+              color: Colors.grey[600],
+            ),
+          ),
+          const SizedBox(height: 24),
+
+          // Résumé
+          _buildSummaryCard(),
+
+          const SizedBox(height: 24),
+
+          // Instructions
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.blue[50],
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.blue[200]!),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.info_outline, color: Colors.blue[700]),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Instructions',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.blue[900],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '1. Effectuez le paiement au numéro indiqué\n'
+                  '2. Validez votre demande ci-dessous\n'
+                  '3. Votre paiement sera vérifié par notre équipe\n'
+                  '4. Vous recevrez une notification de confirmation',
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: Colors.blue[900],
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryCard() {
+    final modePaiement = PaiementService.modesPaiement.firstWhere(
+      (m) => m['code'] == _modePaiementSelectionne,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F0FF),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFF6B46C1)),
+      ),
+      child: Column(
+        children: [
+          _buildSummaryRow('Enfant', widget.eleveNom),
+          const Divider(height: 24),
+          _buildSummaryRow('Classe', widget.eleveClasse),
+          const Divider(height: 24),
+          _buildSummaryRow(
+            'Forfait',
+            _isCustomForfait 
+                ? 'Personnalisé : ${_forfaitSelectionne!['heures']} heures'
+                : '${_forfaitSelectionne!['heures']} heures',
+          ),
+          const Divider(height: 24),
+          _buildSummaryRow(
+            'Montant',
+            '${_forfaitSelectionne!['prix']} FCFA',
+            isHighlight: true,
+          ),
+          const Divider(height: 24),
+          _buildSummaryRow('Mode de paiement', modePaiement['nom']!),
+          const Divider(height: 24),
+          _buildSummaryRow('Numéro à créditer', modePaiement['numero']!),
+          const Divider(height: 24),
+          _buildSummaryRow('Votre numéro', _numeroController.text),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSummaryRow(String label, String value, {bool isHighlight = false}) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            color: Colors.grey[700],
+          ),
+        ),
+        Flexible(
+          child: Text(
+            value,
+            style: TextStyle(
+              fontSize: isHighlight ? 18 : 14,
+              fontWeight: isHighlight ? FontWeight.bold : FontWeight.w600,
+              color: isHighlight ? const Color(0xFF6B46C1) : Colors.black,
+            ),
+            textAlign: TextAlign.right,
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ============================================================================
+  // BOUTON D'ACTION
+  // ============================================================================
+
+  Widget _buildActionButton() {
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.grey.withOpacity(0.1),
+            spreadRadius: 1,
+            blurRadius: 4,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        child: Row(
+          children: [
+            if (_currentStep > 0)
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _isLoading
+                      ? null
+                      : () {
+                          setState(() {
+                            _currentStep--;
+                          });
+                        },
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    side: const BorderSide(color: Color(0xFF6B46C1)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Retour',
+                    style: TextStyle(
+                      color: Color(0xFF6B46C1),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            if (_currentStep > 0) const SizedBox(width: 12),
+            Expanded(
+              flex: 2,
+              child: ElevatedButton(
+                onPressed: _isLoading ? null : _handleNextStep,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF6B46C1),
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                child: _isLoading
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      )
+                    : Text(
+                        _currentStep == 2 ? 'Valider le paiement' : 'Continuer',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ============================================================================
+  // LOGIQUE DE NAVIGATION
+  // ============================================================================
+
+  void _handleNextStep() {
+    if (_currentStep == 0) {
+      // Validation forfait
+      if (_forfaitSelectionne == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Veuillez sélectionner un forfait'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+      setState(() => _currentStep = 1);
+    } else if (_currentStep == 1) {
+      // Validation paiement
+      if (_modePaiementSelectionne == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Veuillez sélectionner un mode de paiement'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+      if (_numeroController.text.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Veuillez entrer votre numéro de téléphone'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+      setState(() => _currentStep = 2);
+    } else if (_currentStep == 2) {
+      // Soumission finale
+      _soumettrePaiement();
+    }
+  }
+
+  Future<void> _soumettrePaiement() async {
+    setState(() => _isLoading = true);
+
+    try {
+      final paiementId = await _paiementService.creerDemandePaiement(
+        eleveId: widget.eleveId,
+        eleveNom: widget.eleveNom,
+        eleveClasse: widget.eleveClasse,
+        forfait: _forfaitSelectionne!,
+        modePaiement: _modePaiementSelectionne!,
+        numeroPayeur: _numeroController.text,
+        referenceTransaction: _referenceController.text.isNotEmpty
+            ? _referenceController.text
+            : null,
+      );
+
+      if (!mounted) return;
+
+      // Afficher confirmation
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 80,
+                height: 80,
+                decoration: BoxDecoration(
+                  color: Colors.green[50],
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.check_circle,
+                  color: Colors.green[600],
+                  size: 50,
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'Demande soumise !',
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Votre demande de paiement est en cours de vérification. Vous recevrez une notification une fois validée.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: Colors.grey[600],
+                  height: 1.5,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(context); // Fermer dialog
+                Navigator.pop(context); // Retour à l'écran précédent
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF6B46C1),
+                minimumSize: const Size(double.infinity, 45),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erreur: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 }

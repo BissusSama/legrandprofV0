@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../utils/app_theme.dart';
-import '../../utils/snackbar_helper.dart';
 
 class GestionMissionsScreen extends StatefulWidget {
   const GestionMissionsScreen({Key? key}) : super(key: key);
@@ -9,63 +9,32 @@ class GestionMissionsScreen extends StatefulWidget {
   State<GestionMissionsScreen> createState() => _GestionMissionsScreenState();
 }
 
-class _GestionMissionsScreenState extends State<GestionMissionsScreen> {
-  String _selectedStatut = 'Toutes';
-  
-  final List<Map<String, dynamic>> _missions = [
-    {
-      'id': 'MIS001',
-      'famille': 'TEDONFACK',
-      'eleve': 'Herman',
-      'prof': 'Daniel TOUKEA',
-      'matiere': 'Mathématiques',
-      'classe': 'Terminale C',
-      'statut': 'active',
-      'heuresRestantes': 12.5,
-      'heuresValidees': 24.0,
-      'dateDebut': '13/10/2025',
-      'tarifHoraire': 2000,
-    },
-    {
-      'id': 'MIS002',
-      'famille': 'FOUDA',
-      'eleve': 'Anaë',
-      'prof': 'Carmen KANMEGNE',
-      'matiere': 'Français',
-      'classe': '3ème',
-      'statut': 'active',
-      'heuresRestantes': 8.0,
-      'heuresValidees': 16.5,
-      'dateDebut': '10/10/2025',
-      'tarifHoraire': 1800,
-    },
-    {
-      'id': 'MIS003',
-      'famille': 'KOUODJIP',
-      'eleve': 'Chloé',
-      'prof': 'Elysée DJIELE',
-      'matiere': 'Mathématiques, Physiques',
-      'classe': '1ère D',
-      'statut': 'suspendue',
-      'heuresRestantes': 0,
-      'heuresValidees': 12.0,
-      'dateDebut': '08/10/2025',
-      'tarifHoraire': 2200,
-    },
-    {
-      'id': 'MIS004',
-      'famille': 'MBIDA',
-      'eleve': 'Junior',
-      'prof': 'Joseph FOMEKONG',
-      'matiere': 'Anglais',
-      'classe': '3ème',
-      'statut': 'terminee',
-      'heuresRestantes': 0,
-      'heuresValidees': 30.0,
-      'dateDebut': '15/09/2025',
-      'tarifHoraire': 1800,
-    },
+class _GestionMissionsScreenState extends State<GestionMissionsScreen>
+    with SingleTickerProviderStateMixin {
+  late TabController _tabController;
+  String _searchQuery = '';
+  final TextEditingController _searchController = TextEditingController();
+  bool _showSearch = false;
+
+  final List<_TabConfig> _tabs = const [
+    _TabConfig(label: 'Toutes', statut: null),
+    _TabConfig(label: 'En cours', statut: 'en_cours'),
+    _TabConfig(label: 'Terminées', statut: 'terminée'),
+    _TabConfig(label: 'Annulées', statut: 'annulée'),
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: _tabs.length, vsync: this);
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -80,270 +49,254 @@ class _GestionMissionsScreenState extends State<GestionMissionsScreen> {
         ),
         title: const Text(
           'Gestion des missions',
-          style: TextStyle(
-            color: AppColors.textPrimary,
-            fontSize: 20,
-            fontWeight: FontWeight.bold,
-          ),
+          style: TextStyle(color: AppColors.textPrimary, fontSize: 20, fontWeight: FontWeight.bold),
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.filter_list, color: AppColors.textPrimary),
-            onPressed: _showFilterDialog,
+            icon: const Icon(Icons.search, color: AppColors.textPrimary),
+            onPressed: () => setState(() => _showSearch = !_showSearch),
           ),
           IconButton(
-            icon: const Icon(Icons.search, color: AppColors.textPrimary),
+            icon: const Icon(Icons.filter_list, color: AppColors.textPrimary),
             onPressed: () {},
           ),
         ],
+        bottom: TabBar(
+          controller: _tabController,
+          labelColor: AppColors.primary,
+          unselectedLabelColor: AppColors.textSecondary,
+          indicatorColor: AppColors.primary,
+          isScrollable: true,
+          tabs: _tabs.map((t) => Tab(text: t.label)).toList(),
+        ),
       ),
       body: Column(
         children: [
-          // Filtres rapides
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  _buildFilterChip('Toutes', true),
-                  _buildFilterChip('Actives', false),
-                  _buildFilterChip('Suspendues', false),
-                  _buildFilterChip('Terminées', false),
-                ],
+          if (_showSearch)
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: TextField(
+                controller: _searchController,
+                autofocus: true,
+                decoration: InputDecoration(
+                  hintText: 'Rechercher une mission...',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => setState(() {
+                      _searchQuery = '';
+                      _searchController.clear();
+                      _showSearch = false;
+                    }),
+                  ),
+                  border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                  filled: true,
+                  fillColor: AppColors.background,
+                ),
+                onChanged: (v) => setState(() => _searchQuery = v.toLowerCase()),
               ),
             ),
-          ),
-          
-          // Statistiques rapides
-          Container(
-            color: Colors.white,
-            padding: const EdgeInsets.all(20),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _buildQuickStat('321', 'Actives', AppColors.success),
-                _buildQuickStat('45', 'Suspendues', AppColors.warning),
-                _buildQuickStat('156', 'Terminées', AppColors.textSecondary),
-              ],
-            ),
-          ),
-          
-          // Liste des missions
           Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.all(20),
-              itemCount: _missions.length,
-              itemBuilder: (context, index) {
-                return _buildMissionCard(_missions[index]);
-              },
+            child: TabBarView(
+              controller: _tabController,
+              children: _tabs.map((t) => _MissionsListView(
+                statutFilter: t.statut,
+                searchQuery: _searchQuery,
+              )).toList(),
             ),
           ),
         ],
       ),
     );
   }
+}
 
-  Widget _buildFilterChip(String label, bool isSelected) {
-    return Container(
-      margin: const EdgeInsets.only(right: 12),
-      child: ChoiceChip(
-        label: Text(label),
-        selected: isSelected,
-        onSelected: (selected) {
-          setState(() {
-            _selectedStatut = label;
-          });
-        },
-        selectedColor: AppColors.primary,
-        labelStyle: TextStyle(
-          color: isSelected ? Colors.white : AppColors.textPrimary,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-    );
-  }
+class _TabConfig {
+  final String label;
+  final String? statut;
+  const _TabConfig({required this.label, required this.statut});
+}
 
-  Widget _buildQuickStat(String value, String label, Color color) {
-    return Column(
-      children: [
-        Text(
-          value,
-          style: TextStyle(
-            fontSize: 24,
-            fontWeight: FontWeight.bold,
-            color: color,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          label,
-          style: const TextStyle(
-            fontSize: 12,
-            color: AppColors.textSecondary,
-          ),
-        ),
-      ],
-    );
-  }
+class _MissionsListView extends StatelessWidget {
+  final String? statutFilter;
+  final String searchQuery;
 
-  Widget _buildMissionCard(Map<String, dynamic> mission) {
-    Color statutColor;
-    String statutLabel;
-    
-    switch (mission['statut']) {
-      case 'active':
-        statutColor = AppColors.success;
-        statutLabel = 'Active';
-        break;
-      case 'suspendue':
-        statutColor = AppColors.warning;
-        statutLabel = 'Suspendue';
-        break;
-      case 'terminee':
-        statutColor = AppColors.textSecondary;
-        statutLabel = 'Terminée';
-        break;
-      default:
-        statutColor = AppColors.textSecondary;
-        statutLabel = 'Inconnue';
+  const _MissionsListView({Key? key, this.statutFilter, required this.searchQuery}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    Query<Map<String, dynamic>> query =
+        FirebaseFirestore.instance.collection('missions').orderBy('createdAt', descending: true);
+
+    if (statutFilter != null) {
+      query = query.where('statut', isEqualTo: statutFilter);
     }
-    
+
+    return StreamBuilder<QuerySnapshot>(
+      stream: query.snapshots(),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snap.hasError) return Center(child: Text('Erreur: ${snap.error}'));
+
+        var docs = snap.data?.docs ?? [];
+
+        if (searchQuery.isNotEmpty) {
+          docs = docs.where((d) {
+            final data = d.data() as Map<String, dynamic>;
+            final q = searchQuery;
+            return (data['matiere'] ?? '').toString().toLowerCase().contains(q) ||
+                (data['nomFamille'] ?? '').toString().toLowerCase().contains(q) ||
+                (data['nomProfesseur'] ?? '').toString().toLowerCase().contains(q);
+          }).toList();
+        }
+
+        if (docs.isEmpty) {
+          return Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.assignment_outlined, size: 64, color: Colors.grey.shade300),
+                const SizedBox(height: 16),
+                const Text('Aucune mission', style: TextStyle(color: AppColors.textSecondary)),
+              ],
+            ),
+          );
+        }
+
+        return ListView.builder(
+          padding: const EdgeInsets.all(20),
+          itemCount: docs.length,
+          itemBuilder: (context, i) {
+            final data = docs[i].data() as Map<String, dynamic>;
+            final id = docs[i].id;
+            return _MissionCard(docId: id, data: data);
+          },
+        );
+      },
+    );
+  }
+}
+
+class _MissionCard extends StatelessWidget {
+  final String docId;
+  final Map<String, dynamic> data;
+
+  const _MissionCard({Key? key, required this.docId, required this.data}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final matiere = data['matiere'] ?? 'Matière inconnue';
+    final nomFamille = data['nomFamille'] ?? data['familleNom'] ?? 'Famille inconnue';
+    final nomProf = data['nomProfesseur'] ?? data['professeurNom'] ?? 'Professeur non attribué';
+    final statut = data['statut'] ?? 'en_attente';
+    final niveau = data['niveau'] ?? '';
+    final heures = (data['heuresSemaine'] ?? 0) as num;
+    final montant = (data['montantTotal'] ?? data['tarifHoraire'] ?? 0) as num;
+
+    String dateStr = '-';
+    final createdAt = data['createdAt'];
+    if (createdAt is Timestamp) {
+      final dt = createdAt.toDate();
+      dateStr = '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
+    }
+
+    final statusColor = _statusColor(statut);
+    final statusLabel = _statusLabel(statut);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 2),
-          ),
+          BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 10, offset: const Offset(0, 2)),
         ],
       ),
       child: Column(
         children: [
           // Header
           Container(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
             decoration: BoxDecoration(
-              color: statutColor.withOpacity(0.1),
+              color: statusColor.withOpacity(0.1),
               borderRadius: const BorderRadius.only(
                 topLeft: Radius.circular(16),
                 topRight: Radius.circular(16),
               ),
             ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: statusColor.withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(Icons.menu_book, color: statusColor, size: 24),
+                ),
+                const SizedBox(width: 16),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Mission ${mission['id']}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${mission['eleve']} (${mission['classe']})',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
+                      Text(matiere,
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.textPrimary)),
+                      if (niveau.isNotEmpty)
+                        Text(niveau, style: const TextStyle(fontSize: 13, color: AppColors.textSecondary)),
                     ],
                   ),
                 ),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: statutColor,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    statutLabel,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                    ),
-                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(color: statusColor, borderRadius: BorderRadius.circular(20)),
+                  child: Text(statusLabel,
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.white)),
                 ),
               ],
             ),
           ),
-          
-          // Détails
+
+          // Infos
           Padding(
             padding: const EdgeInsets.all(20),
             child: Column(
               children: [
+                _infoRow(Icons.family_restroom, nomFamille),
+                const SizedBox(height: 8),
+                _infoRow(Icons.person, nomProf),
+                const SizedBox(height: 8),
+                _infoRow(Icons.calendar_today, dateStr),
+                const SizedBox(height: 16),
+                const Divider(),
+                const SizedBox(height: 16),
+
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildInfoRow(Icons.people_outline, 'Famille', mission['famille']),
-                          _buildInfoRow(Icons.school_outlined, 'Professeur', mission['prof']),
-                          _buildInfoRow(Icons.book_outlined, 'Matière', mission['matiere']),
-                          _buildInfoRow(Icons.access_time, 'Heures restantes', '${mission['heuresRestantes']}h'),
-                          _buildInfoRow(Icons.check_circle_outline, 'Heures validées', '${mission['heuresValidees']}h'),
-                          _buildInfoRow(Icons.attach_money, 'Tarif', '${mission['tarifHoraire']} FCFA/h'),
-                        ],
-                      ),
-                    ),
+                    _statItem('${heures}h/sem', 'Volume'),
+                    _statItem('${montant.toStringAsFixed(0)} F', 'Montant'),
                   ],
                 ),
-                
+
                 const SizedBox(height: 16),
-                
-                // Actions
                 Row(
                   children: [
-                    if (mission['statut'] == 'active') ...[
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => _handleSuspend(mission),
-                          icon: const Icon(Icons.pause_circle_outline, size: 18),
-                          label: const Text('Suspendre'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.warning,
-                            side: const BorderSide(color: AppColors.warning),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                    ],
-                    if (mission['statut'] == 'suspendue') ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: () => _handleReactivate(mission),
-                          icon: const Icon(Icons.play_circle_outline, size: 18),
-                          label: const Text('Réactiver'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.success,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                    ],
                     Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () => _showMissionDetails(mission),
-                        icon: const Icon(Icons.visibility_outlined, size: 18),
-                        label: const Text('Détails'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                        ),
+                      child: OutlinedButton(
+                        onPressed: () {},
+                        child: const Text('Détails'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () {},
+                        style: ElevatedButton.styleFrom(backgroundColor: statusColor),
+                        child: const Text('Gérer'),
                       ),
                     ),
                   ],
@@ -356,182 +309,45 @@ class _GestionMissionsScreenState extends State<GestionMissionsScreen> {
     );
   }
 
-  Widget _buildInfoRow(IconData icon, String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          Icon(icon, size: 16, color: AppColors.textSecondary),
-          const SizedBox(width: 8),
-          Text(
-            '$label: ',
-            style: const TextStyle(
-              fontSize: 13,
-              color: AppColors.textSecondary,
-            ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: AppColors.textPrimary,
-              ),
-            ),
-          ),
-        ],
-      ),
+  Widget _infoRow(IconData icon, String text) {
+    return Row(
+      children: [
+        Icon(icon, size: 16, color: AppColors.textSecondary),
+        const SizedBox(width: 8),
+        Expanded(child: Text(text, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis)),
+      ],
     );
   }
 
-  void _showFilterDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Filtres avancés'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: const [
-            // Ajoutez vos filtres ici
-            Text('Filtres à implémenter'),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Appliquer'),
-          ),
-        ],
-      ),
+  Widget _statItem(String value, String label) {
+    return Column(
+      children: [
+        Text(value, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: AppColors.textPrimary)),
+        const SizedBox(height: 4),
+        Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+      ],
     );
   }
 
-  void _handleSuspend(Map<String, dynamic> mission) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Suspendre la mission'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Êtes-vous sûr de vouloir suspendre cette mission ?'),
-            const SizedBox(height: 16),
-            TextField(
-              decoration: const InputDecoration(
-                labelText: 'Raison (optionnel)',
-                border: OutlineInputBorder(),
-              ),
-              maxLines: 3,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              setState(() {
-                mission['statut'] = 'suspendue';
-              });
-              SnackBarHelper.showSuccess(
-                context,
-                message: 'Mission suspendue',
-              );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.warning,
-            ),
-            child: const Text('Suspendre'),
-          ),
-        ],
-      ),
-    );
+  Color _statusColor(String statut) {
+    switch (statut) {
+      case 'en_cours': return AppColors.primary;
+      case 'terminée': return AppColors.success;
+      case 'annulée': return AppColors.error;
+      case 'en_attente': return Colors.orange;
+      case 'attribuée': return Colors.blue;
+      default: return Colors.grey;
+    }
   }
 
-  void _handleReactivate(Map<String, dynamic> mission) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Réactiver la mission'),
-        content: const Text('Voulez-vous réactiver cette mission ?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              setState(() {
-                mission['statut'] = 'active';
-              });
-              SnackBarHelper.showSuccess(
-                context,
-                message: 'Mission réactivée',
-              );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.success,
-            ),
-            child: const Text('Réactiver'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _showMissionDetails(Map<String, dynamic> mission) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.7,
-        minChildSize: 0.5,
-        maxChildSize: 0.95,
-        expand: false,
-        builder: (context, scrollController) => SingleChildScrollView(
-          controller: scrollController,
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppColors.border,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 24),
-              Text(
-                'Détails de la mission ${mission['id']}',
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 24),
-              // Afficher tous les détails ici
-              Text('Informations complètes sur la mission...'),
-            ],
-          ),
-        ),
-      ),
-    );
+  String _statusLabel(String statut) {
+    switch (statut) {
+      case 'en_cours': return 'En cours';
+      case 'terminée': return 'Terminée';
+      case 'annulée': return 'Annulée';
+      case 'en_attente': return 'En attente';
+      case 'attribuée': return 'Attribuée';
+      default: return statut;
+    }
   }
 }

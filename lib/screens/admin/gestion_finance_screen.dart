@@ -1,6 +1,8 @@
+// 📍 Emplacement : lib/screens/admin/gestion_finance_screen.dart
+
 import 'package:flutter/material.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../utils/app_theme.dart';
-import '../../utils/snackbar_helper.dart';
 
 class GestionFinanceScreen extends StatefulWidget {
   const GestionFinanceScreen({Key? key}) : super(key: key);
@@ -9,18 +11,9 @@ class GestionFinanceScreen extends StatefulWidget {
   State<GestionFinanceScreen> createState() => _GestionFinanceScreenState();
 }
 
-class _GestionFinanceScreenState extends State<GestionFinanceScreen> with SingleTickerProviderStateMixin {
+class _GestionFinanceScreenState extends State<GestionFinanceScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  
-  final Map<String, dynamic> _stats = {
-    'ca_mensuel': 10300000, // FCFA
-    'ca_journalier': 847000,
-    'paiements_en_attente': 2450000,
-    'virements_a_faire': 1890000,
-    'commission_mois': 1030000,
-    'nb_paiements': 542,
-    'nb_virements': 156,
-  };
 
   @override
   void initState() {
@@ -37,37 +30,41 @@ class _GestionFinanceScreenState extends State<GestionFinanceScreen> with Single
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: const Color(0xFFF5F3FF),
       appBar: AppBar(
         backgroundColor: Colors.white,
-        elevation: 1,
+        elevation: 0,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: AppColors.textPrimary),
+          icon: const Icon(Icons.arrow_back, color: Colors.black),
           onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
           'Gestion financière',
           style: TextStyle(
-            color: AppColors.textPrimary,
+            color: Colors.black,
             fontSize: 20,
             fontWeight: FontWeight.bold,
           ),
         ),
         actions: [
           IconButton(
-            icon: const Icon(Icons.download, color: AppColors.textPrimary),
-            onPressed: _exportData,
+            icon: const Icon(Icons.file_download, color: Colors.black),
+            onPressed: () {
+              // TODO: Export data
+            },
           ),
           IconButton(
-            icon: const Icon(Icons.filter_list, color: AppColors.textPrimary),
-            onPressed: () {},
+            icon: const Icon(Icons.filter_list, color: Colors.black),
+            onPressed: () {
+              // TODO: Filters
+            },
           ),
         ],
         bottom: TabBar(
           controller: _tabController,
-          labelColor: AppColors.primary,
-          unselectedLabelColor: AppColors.textSecondary,
-          indicatorColor: AppColors.primary,
+          labelColor: AppColors.primaryPurple,
+          unselectedLabelColor: Colors.grey,
+          indicatorColor: AppColors.primaryPurple,
           tabs: const [
             Tab(text: 'Vue d\'ensemble'),
             Tab(text: 'Paiements'),
@@ -77,131 +74,167 @@ class _GestionFinanceScreenState extends State<GestionFinanceScreen> with Single
       ),
       body: TabBarView(
         controller: _tabController,
-        children: [
-          _buildOverviewTab(),
-          _buildPaiementsTab(),
-          _buildVirementsTab(),
+        children: const [
+          _VueEnsembleTab(),
+          _PaiementsTab(),
+          _VirementsTab(),
         ],
       ),
     );
   }
+}
 
-  // ==================== VUE D'ENSEMBLE ====================
-  Widget _buildOverviewTab() {
+// ==================== ONGLET VUE D'ENSEMBLE ====================
+class _VueEnsembleTab extends StatelessWidget {
+  const _VueEnsembleTab({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // KPIs principaux
+          // Ligne 1 : CA Mensuel + CA Journalier
           Row(
             children: [
               Expanded(
-                child: _buildFinanceCard(
-                  'CA Mensuel',
-                  '${(_stats['ca_mensuel'] / 1000000).toStringAsFixed(1)}M',
-                  'FCFA',
-                  AppColors.success,
-                  Icons.trending_up,
-                  '+12% vs mois dernier',
+                child: StreamBuilder<QuerySnapshot>(
+                  stream: _getCAMensuelStream(),
+                  builder: (context, snap) {
+                    if (snap.connectionState == ConnectionState.waiting) {
+                      return const _StatCard(
+                        icon: Icons.trending_up,
+                        iconBg: Color(0xFFDCFCE7),
+                        iconColor: Color(0xFF10B981),
+                        title: 'CA Mensuel',
+                        value: '...',
+                        subtitle: 'Chargement...',
+                        subtitleColor: Color(0xFF10B981),
+                      );
+                    }
+
+                    final caMensuel = _calculateCA(snap.data?.docs ?? []);
+                    final previousMonthCA = 8500000.0; // TODO: calculer mois précédent
+                    final variation = previousMonthCA > 0
+                        ? ((caMensuel - previousMonthCA) / previousMonthCA * 100)
+                        : 0.0;
+                    final variationText = variation >= 0
+                        ? '+${variation.toStringAsFixed(0)}% vs mois dernier'
+                        : '${variation.toStringAsFixed(0)}% vs mois dernier';
+
+                    return _StatCard(
+                      icon: Icons.trending_up,
+                      iconBg: const Color(0xFFDCFCE7),
+                      iconColor: const Color(0xFF10B981),
+                      title: 'CA Mensuel',
+                      value: _formatAmount(caMensuel),
+                      subtitle: variationText,
+                      subtitleColor: const Color(0xFF10B981),
+                    );
+                  },
                 ),
               ),
               const SizedBox(width: 16),
               Expanded(
-                child: _buildFinanceCard(
-                  'CA Journalier',
-                  '${(_stats['ca_journalier'] / 1000).toStringAsFixed(0)}K',
-                  'FCFA',
-                  AppColors.info,
-                  Icons.calendar_today,
-                  'Aujourd\'hui',
+                child: StreamBuilder<QuerySnapshot>(
+                  stream: _getCAJournalierStream(),
+                  builder: (context, snap) {
+                    if (snap.connectionState == ConnectionState.waiting) {
+                      return const _StatCard(
+                        icon: Icons.calendar_today,
+                        iconBg: Color(0xFFDCEEFF),
+                        iconColor: Color(0xFF3B82F6),
+                        title: 'CA Journalier',
+                        value: '...',
+                        subtitle: 'Aujourd\'hui',
+                        subtitleColor: Color(0xFF3B82F6),
+                      );
+                    }
+
+                    final caJour = _calculateCA(snap.data?.docs ?? []);
+
+                    return _StatCard(
+                      icon: Icons.calendar_today,
+                      iconBg: const Color(0xFFDCEEFF),
+                      iconColor: const Color(0xFF3B82F6),
+                      title: 'CA Journalier',
+                      value: _formatAmount(caJour),
+                      subtitle: 'Aujourd\'hui',
+                      subtitleColor: const Color(0xFF3B82F6),
+                    );
+                  },
                 ),
               ),
             ],
           ),
-          
           const SizedBox(height: 16),
-          
+
+          // Ligne 2 : Commission + En attente
           Row(
             children: [
               Expanded(
-                child: _buildFinanceCard(
-                  'Commission',
-                  '${(_stats['commission_mois'] / 1000).toStringAsFixed(0)}K',
-                  'FCFA',
-                  AppColors.primary,
-                  Icons.account_balance_wallet,
-                  '10% du CA',
+                child: StreamBuilder<QuerySnapshot>(
+                  stream: _getCommissionStream(),
+                  builder: (context, snap) {
+                    if (snap.connectionState == ConnectionState.waiting) {
+                      return const _StatCard(
+                        icon: Icons.wallet,
+                        iconBg: Color(0xFFEDE9FE),
+                        iconColor: Color(0xFF8B5CF6),
+                        title: 'Commission',
+                        value: '...',
+                        subtitle: 'Chargement...',
+                        subtitleColor: Color(0xFF8B5CF6),
+                      );
+                    }
+
+                    final commissions = _calculateCommissions(snap.data?.docs ?? []);
+                    final totalCA = 10300000.0; // TODO: calculer depuis CA mensuel
+                    final tauxCommission = totalCA > 0 ? (commissions / totalCA * 100) : 0.0;
+
+                    return _StatCard(
+                      icon: Icons.wallet,
+                      iconBg: const Color(0xFFEDE9FE),
+                      iconColor: const Color(0xFF8B5CF6),
+                      title: 'Commission',
+                      value: _formatAmount(commissions),
+                      subtitle: '${tauxCommission.toStringAsFixed(0)}% du CA',
+                      subtitleColor: const Color(0xFF8B5CF6),
+                    );
+                  },
                 ),
               ),
               const SizedBox(width: 16),
               Expanded(
-                child: _buildFinanceCard(
-                  'En attente',
-                  '${(_stats['paiements_en_attente'] / 1000).toStringAsFixed(0)}K',
-                  'FCFA',
-                  AppColors.warning,
-                  Icons.pending,
-                  '${_stats['nb_paiements']} transactions',
-                ),
-              ),
-            ],
-          ),
-          
-          const SizedBox(height: 32),
-          
-          // Graphique (placeholder)
-          Container(
-            height: 200,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: const [
-                  Icon(Icons.bar_chart, size: 48, color: AppColors.border),
-                  SizedBox(height: 8),
-                  Text(
-                    'Graphique des revenus',
-                    style: TextStyle(color: AppColors.textSecondary),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          
-          const SizedBox(height: 24),
-          
-          // Actions rapides
-          const Text(
-            'Actions rapides',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 16),
-          
-          Row(
-            children: [
-              Expanded(
-                child: _buildActionButton(
-                  'Valider virements',
-                  Icons.check_circle_outline,
-                  AppColors.success,
-                  () => _handleValidateVirements(),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _buildActionButton(
-                  'Export Excel',
-                  Icons.download,
-                  AppColors.primary,
-                  () => _exportData(),
+                child: StreamBuilder<QuerySnapshot>(
+                  stream: _getTransactionsEnAttenteStream(),
+                  builder: (context, snap) {
+                    if (snap.connectionState == ConnectionState.waiting) {
+                      return const _StatCard(
+                        icon: Icons.pending_actions,
+                        iconBg: Color(0xFFFEF3C7),
+                        iconColor: Color(0xFFF59E0B),
+                        title: 'En attente',
+                        value: '...',
+                        subtitle: 'Chargement...',
+                        subtitleColor: Color(0xFFF59E0B),
+                      );
+                    }
+
+                    final docs = snap.data?.docs ?? [];
+                    final nbTransactions = docs.length;
+                    final montantTotal = _calculateTotal(docs);
+
+                    return _StatCard(
+                      icon: Icons.pending_actions,
+                      iconBg: const Color(0xFFFEF3C7),
+                      iconColor: const Color(0xFFF59E0B),
+                      title: 'En attente',
+                      value: _formatAmount(montantTotal),
+                      subtitle: '$nbTransactions transaction${nbTransactions > 1 ? 's' : ''}',
+                      subtitleColor: const Color(0xFFF59E0B),
+                    );
+                  },
                 ),
               ),
             ],
@@ -211,107 +244,124 @@ class _GestionFinanceScreenState extends State<GestionFinanceScreen> with Single
     );
   }
 
-  // ==================== PAIEMENTS ====================
-  Widget _buildPaiementsTab() {
-    final paiements = [
-      {
-        'id': 'PAY001',
-        'famille': 'TEDONFACK',
-        'montant': 20000,
-        'date': '17/10/2025 14:32',
-        'mode': 'Orange Money',
-        'statut': 'success',
-        'mission': 'Herman - Mathématiques',
-      },
-      {
-        'id': 'PAY002',
-        'famille': 'FOUDA',
-        'montant': 32800,
-        'date': '16/10/2025 10:15',
-        'mode': 'MTN MoMo',
-        'statut': 'success',
-        'mission': 'Anaë - Français',
-      },
-      {
-        'id': 'PAY003',
-        'famille': 'KOUODJIP',
-        'montant': 21300,
-        'date': '15/10/2025 16:45',
-        'mode': 'Orange Money',
-        'statut': 'pending',
-        'mission': 'Chloé - Physiques',
-      },
-      {
-        'id': 'PAY004',
-        'famille': 'MBIDA',
-        'montant': 18000,
-        'date': '14/10/2025 09:20',
-        'mode': 'MTN MoMo',
-        'statut': 'failed',
-        'mission': 'Junior - Anglais',
-      },
-    ];
+  /// Stream CA Mensuel : transactions de recharge du mois en cours
+  Stream<QuerySnapshot> _getCAMensuelStream() {
+    final now = DateTime.now();
+    final startOfMonth = DateTime(now.year, now.month, 1);
+    final endOfMonth = DateTime(now.year, now.month + 1, 0, 23, 59, 59);
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(20),
-      itemCount: paiements.length,
-      itemBuilder: (context, index) {
-        return _buildPaiementCard(paiements[index]);
-      },
-    );
+    return FirebaseFirestore.instance
+        .collection('transactions')
+        .where('type', isEqualTo: 'recharge')
+        .where('statut', isEqualTo: 'success')
+        .where('createdAt',
+            isGreaterThanOrEqualTo: Timestamp.fromDate(startOfMonth))
+        .where('createdAt', isLessThanOrEqualTo: Timestamp.fromDate(endOfMonth))
+        .snapshots();
   }
 
-  // ==================== VIREMENTS ====================
-  Widget _buildVirementsTab() {
-    final virements = [
-      {
-        'id': 'VIR001',
-        'prof': 'Daniel TOUKEA',
-        'montant': 42800,
-        'date': '15/10/2025',
-        'statut': 'pending',
-        'heures': 24.5,
-        'missions': 2,
-      },
-      {
-        'id': 'VIR002',
-        'prof': 'Carmen KANMEGNE',
-        'montant': 38900,
-        'date': '12/10/2025',
-        'statut': 'success',
-        'heures': 21.5,
-        'missions': 3,
-      },
-      {
-        'id': 'VIR003',
-        'prof': 'Elysée DJIELE',
-        'montant': 28600,
-        'date': '10/10/2025',
-        'statut': 'success',
-        'heures': 15.0,
-        'missions': 1,
-      },
-    ];
+  /// Stream CA Journalier : transactions de recharge d'aujourd'hui
+  Stream<QuerySnapshot> _getCAJournalierStream() {
+    final now = DateTime.now();
+    final startOfDay = DateTime(now.year, now.month, now.day);
+    final endOfDay = DateTime(now.year, now.month, now.day, 23, 59, 59);
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(20),
-      itemCount: virements.length,
-      itemBuilder: (context, index) {
-        return _buildVirementCard(virements[index]);
-      },
-    );
+    return FirebaseFirestore.instance
+        .collection('transactions')
+        .where('type', isEqualTo: 'recharge')
+        .where('statut', isEqualTo: 'success')
+        .where('createdAt', isGreaterThanOrEqualTo: Timestamp.fromDate(startOfDay))
+        .where('createdAt', isLessThanOrEqualTo: Timestamp.fromDate(endOfDay))
+        .snapshots();
   }
 
-  // ==================== WIDGETS ====================
-  
-  Widget _buildFinanceCard(
-    String label,
-    String value,
-    String unit,
-    Color color,
-    IconData icon,
-    String subtitle,
-  ) {
+  /// Stream Commissions : depuis missions validées du mois
+  Stream<QuerySnapshot> _getCommissionStream() {
+    final now = DateTime.now();
+    final startOfMonth = DateTime(now.year, now.month, 1);
+
+    return FirebaseFirestore.instance
+        .collection('missions')
+        .where('statut', whereIn: ['en_cours', 'terminée'])
+        .where('createdAt', isGreaterThanOrEqualTo: Timestamp.fromDate(startOfMonth))
+        .snapshots();
+  }
+
+  /// Stream Transactions en attente (recharges pending)
+  Stream<QuerySnapshot> _getTransactionsEnAttenteStream() {
+    return FirebaseFirestore.instance
+        .collection('transactions')
+        .where('type', isEqualTo: 'recharge')
+        .where('statut', isEqualTo: 'pending')
+        .snapshots();
+  }
+
+  /// Calcule le CA total depuis une liste de docs
+  double _calculateCA(List<QueryDocumentSnapshot> docs) {
+    double total = 0;
+    for (var doc in docs) {
+      final data = doc.data() as Map<String, dynamic>;
+      total += (data['montant'] ?? 0).toDouble();
+    }
+    return total;
+  }
+
+  /// Calcule les commissions depuis missions (20% par défaut)
+  double _calculateCommissions(List<QueryDocumentSnapshot> docs) {
+    double total = 0;
+    for (var doc in docs) {
+      final data = doc.data() as Map<String, dynamic>;
+      final montantTotal = (data['montantTotal'] ?? 0).toDouble();
+      // Commission = 20% du montant total (ajuster selon votre logique)
+      total += montantTotal * 0.10;
+    }
+    return total;
+  }
+
+  /// Calcule le montant total depuis transactions
+  double _calculateTotal(List<QueryDocumentSnapshot> docs) {
+    double total = 0;
+    for (var doc in docs) {
+      final data = doc.data() as Map<String, dynamic>;
+      total += (data['montant'] ?? 0).toDouble();
+    }
+    return total;
+  }
+
+  /// Formate un montant en K/M
+  String _formatAmount(double amount) {
+    if (amount >= 1000000) {
+      return '${(amount / 1000000).toStringAsFixed(1)}M';
+    } else if (amount >= 1000) {
+      return '${(amount / 1000).toStringAsFixed(0)}K';
+    }
+    return amount.toStringAsFixed(0);
+  }
+}
+
+// ==================== CARTE STATISTIQUE ====================
+class _StatCard extends StatelessWidget {
+  final IconData icon;
+  final Color iconBg;
+  final Color iconColor;
+  final String title;
+  final String value;
+  final String subtitle;
+  final Color subtitleColor;
+
+  const _StatCard({
+    Key? key,
+    required this.icon,
+    required this.iconBg,
+    required this.iconColor,
+    required this.title,
+    required this.value,
+    required this.subtitle,
+    required this.subtitleColor,
+  }) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -328,58 +378,63 @@ class _GestionFinanceScreenState extends State<GestionFinanceScreen> with Single
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: color.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Icon(icon, color: color, size: 20),
-              ),
-            ],
+          // Icône
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: iconBg,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: iconColor, size: 24),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+
+          // Titre
           Text(
-            label,
+            title,
             style: const TextStyle(
-              fontSize: 12,
-              color: AppColors.textSecondary,
+              fontSize: 13,
+              color: Colors.grey,
+              fontWeight: FontWeight.w500,
             ),
           ),
           const SizedBox(height: 4),
+
+          // Valeur
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
                 value,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.bold,
-                  color: color,
+                  color: Colors.black,
+                  height: 1,
                 ),
               ),
               const SizedBox(width: 4),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
+              const Padding(
+                padding: EdgeInsets.only(bottom: 2),
                 child: Text(
-                  unit,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: AppColors.textSecondary,
+                  'FCFA',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.grey,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 8),
+
+          // Sous-titre
           Text(
             subtitle,
             style: TextStyle(
-              fontSize: 11,
-              color: color,
+              fontSize: 13,
+              color: subtitleColor,
               fontWeight: FontWeight.w600,
             ),
           ),
@@ -387,342 +442,263 @@ class _GestionFinanceScreenState extends State<GestionFinanceScreen> with Single
       ),
     );
   }
+}
 
-  Widget _buildActionButton(String label, IconData icon, Color color, VoidCallback onTap) {
-    return ElevatedButton.icon(
-      onPressed: onTap,
-      icon: Icon(icon, size: 20),
-      label: Text(label),
-      style: ElevatedButton.styleFrom(
-        backgroundColor: color,
-        padding: const EdgeInsets.symmetric(vertical: 16),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
-      ),
+// ==================== ONGLET PAIEMENTS ====================
+class _PaiementsTab extends StatelessWidget {
+  const _PaiementsTab({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('transactions')
+          .where('type', isEqualTo: 'recharge')
+          .orderBy('createdAt', descending: true)
+          .limit(50)
+          .snapshots(),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snap.hasError) {
+          return Center(child: Text('Erreur: ${snap.error}'));
+        }
+
+        final docs = snap.data?.docs ?? [];
+
+        if (docs.isEmpty) {
+          return const Center(
+            child: Text(
+              'Aucun paiement',
+              style: TextStyle(color: Colors.grey),
+            ),
+          );
+        }
+
+        return ListView.builder(
+          padding: const EdgeInsets.all(20),
+          itemCount: docs.length,
+          itemBuilder: (context, index) {
+            final data = docs[index].data() as Map<String, dynamic>;
+            return _PaymentCard(data: data, docId: docs[index].id);
+          },
+        );
+      },
     );
   }
+}
 
-  Widget _buildPaiementCard(Map<String, dynamic> paiement) {
+class _PaymentCard extends StatelessWidget {
+  final Map<String, dynamic> data;
+  final String docId;
+
+  const _PaymentCard({Key? key, required this.data, required this.docId})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final montant = (data['montant'] ?? 0).toDouble();
+    final statut = data['statut'] ?? 'pending';
+    final familleId = data['familleId'] ?? '';
+    final createdAt = data['createdAt'] as Timestamp?;
+
     Color statutColor;
-    String statutLabel;
-    
-    switch (paiement['statut']) {
+    IconData statutIcon;
+    switch (statut) {
       case 'success':
-        statutColor = AppColors.success;
-        statutLabel = 'Réussi';
+        statutColor = const Color(0xFF10B981);
+        statutIcon = Icons.check_circle;
         break;
       case 'pending':
-        statutColor = AppColors.warning;
-        statutLabel = 'En attente';
-        break;
-      case 'failed':
-        statutColor = AppColors.error;
-        statutLabel = 'Échoué';
+        statutColor = const Color(0xFFF59E0B);
+        statutIcon = Icons.pending;
         break;
       default:
-        statutColor = AppColors.textSecondary;
-        statutLabel = 'Inconnu';
+        statutColor = const Color(0xFFEF4444);
+        statutIcon = Icons.cancel;
     }
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    String dateStr = 'Date inconnue';
+    if (createdAt != null) {
+      final dt = createdAt.toDate();
+      dateStr =
+          '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    }
+
+    return FutureBuilder<DocumentSnapshot>(
+      future: FirebaseFirestore.instance.collection('familles').doc(familleId).get(),
+      builder: (context, famSnap) {
+        final nomFamille = famSnap.data?.data() != null
+            ? (famSnap.data!.data() as Map<String, dynamic>)['nomFamille'] ?? 'Famille'
+            : 'Famille';
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
             children: [
-              Text(
-                paiement['id'],
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statutColor.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  statutLabel,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: statutColor,
-                  ),
+              Icon(statutIcon, color: statutColor, size: 32),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${montant.toStringAsFixed(0)} FCFA',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(nomFamille,
+                        style: const TextStyle(fontSize: 14, color: Colors.grey)),
+                    Text(dateStr,
+                        style:
+                            const TextStyle(fontSize: 12, color: Colors.grey)),
+                  ],
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
-          Text(
-            '${paiement['montant']} FCFA',
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary,
+        );
+      },
+    );
+  }
+}
+
+// ==================== ONGLET VIREMENTS ====================
+class _VirementsTab extends StatelessWidget {
+  const _VirementsTab({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot>(
+      stream: FirebaseFirestore.instance
+          .collection('paiements')
+          .orderBy('createdAt', descending: true)
+          .limit(50)
+          .snapshots(),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snap.hasError) {
+          return Center(child: Text('Erreur: ${snap.error}'));
+        }
+
+        final docs = snap.data?.docs ?? [];
+
+        if (docs.isEmpty) {
+          return const Center(
+            child: Text(
+              'Aucun virement',
+              style: TextStyle(color: Colors.grey),
             ),
+          );
+        }
+
+        return ListView.builder(
+          padding: const EdgeInsets.all(20),
+          itemCount: docs.length,
+          itemBuilder: (context, index) {
+            final data = docs[index].data() as Map<String, dynamic>;
+            return _VirementCard(data: data, docId: docs[index].id);
+          },
+        );
+      },
+    );
+  }
+}
+
+class _VirementCard extends StatelessWidget {
+  final Map<String, dynamic> data;
+  final String docId;
+
+  const _VirementCard({Key? key, required this.data, required this.docId})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final montant = (data['montant'] ?? 0).toDouble();
+    final statut = data['statut'] ?? 'pending';
+    final professeurId = data['professeurId'] ?? data['profId'] ?? '';
+    final createdAt = data['createdAt'] as Timestamp?;
+
+    Color statutColor;
+    IconData statutIcon;
+    switch (statut) {
+      case 'completed':
+      case 'success':
+      case 'paid':
+        statutColor = const Color(0xFF10B981);
+        statutIcon = Icons.check_circle;
+        break;
+      case 'pending':
+        statutColor = const Color(0xFFF59E0B);
+        statutIcon = Icons.pending;
+        break;
+      default:
+        statutColor = const Color(0xFFEF4444);
+        statutIcon = Icons.cancel;
+    }
+
+    String dateStr = 'Date inconnue';
+    if (createdAt != null) {
+      final dt = createdAt.toDate();
+      dateStr =
+          '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year} ${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+    }
+
+    return FutureBuilder<DocumentSnapshot>(
+      future: FirebaseFirestore.instance
+          .collection('users')
+          .doc(professeurId)
+          .get(),
+      builder: (context, profSnap) {
+        final nomProf = profSnap.data?.data() != null
+            ? '${(profSnap.data!.data() as Map<String, dynamic>)['prenom'] ?? ''} ${(profSnap.data!.data() as Map<String, dynamic>)['nom'] ?? ''}'
+                .trim()
+            : 'Professeur';
+
+        return Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
           ),
-          const SizedBox(height: 8),
-          Text(
-            'Famille ${paiement['famille']}',
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            paiement['mission'],
-            style: const TextStyle(
-              fontSize: 13,
-              color: AppColors.textSecondary,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
+          child: Row(
             children: [
-              Icon(Icons.payment, size: 16, color: AppColors.textSecondary),
-              const SizedBox(width: 8),
-              Text(
-                paiement['mode'],
-                style: const TextStyle(fontSize: 13),
-              ),
-              const Spacer(),
-              Text(
-                paiement['date'],
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textLight,
+              Icon(statutIcon, color: statutColor, size: 32),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${montant.toStringAsFixed(0)} FCFA',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Text(nomProf,
+                        style: const TextStyle(fontSize: 14, color: Colors.grey)),
+                    Text(dateStr,
+                        style:
+                            const TextStyle(fontSize: 12, color: Colors.grey)),
+                  ],
                 ),
               ),
             ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildVirementCard(Map<String, dynamic> virement) {
-    Color statutColor = virement['statut'] == 'success' 
-        ? AppColors.success 
-        : AppColors.warning;
-    String statutLabel = virement['statut'] == 'success' 
-        ? 'Effectué' 
-        : 'En attente';
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                virement['id'],
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statutColor.withOpacity(0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  statutLabel,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: statutColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '${virement['montant']} FCFA',
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            virement['prof'],
-            style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: AppColors.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _buildStatChip('${virement['heures']}h', Icons.access_time),
-              const SizedBox(width: 8),
-              _buildStatChip('${virement['missions']} missions', Icons.work_outline),
-              const Spacer(),
-              Text(
-                virement['date'],
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textLight,
-                ),
-              ),
-            ],
-          ),
-          if (virement['statut'] == 'pending') ...[
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: () => _validateVirement(virement),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.success,
-                ),
-                child: const Text('Valider le virement'),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStatChip(String text, IconData icon) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: AppColors.background,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 14, color: AppColors.textSecondary),
-          const SizedBox(width: 4),
-          Text(
-            text,
-            style: const TextStyle(
-              fontSize: 12,
-              color: AppColors.textSecondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _handleValidateVirements() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Valider les virements'),
-        content: const Text('Valider tous les virements en attente ?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              SnackBarHelper.showSuccess(
-                context,
-                message: 'Virements validés avec succès',
-              );
-            },
-            child: const Text('Valider'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _validateVirement(Map<String, dynamic> virement) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Valider le virement'),
-        content: Text(
-          'Valider le virement de ${virement['montant']} FCFA pour ${virement['prof']} ?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Annuler'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(context);
-              setState(() {
-                virement['statut'] = 'success';
-              });
-              SnackBarHelper.showSuccess(
-                context,
-                message: 'Virement validé',
-              );
-            },
-            child: const Text('Valider'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _exportData() {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Exporter les données'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.file_download),
-              title: const Text('Export Excel'),
-              onTap: () {
-                Navigator.pop(context);
-                SnackBarHelper.showInfo(
-                  context,
-                  message: 'Export Excel en cours...',
-                );
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.picture_as_pdf),
-              title: const Text('Export PDF'),
-              onTap: () {
-                Navigator.pop(context);
-                SnackBarHelper.showInfo(
-                  context,
-                  message: 'Export PDF en cours...',
-                );
-              },
-            ),
-          ],
-        ),
-      ),
+        );
+      },
     );
   }
 }
